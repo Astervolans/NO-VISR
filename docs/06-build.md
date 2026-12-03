@@ -1,0 +1,120 @@
+# 06 — 构建
+
+## 1. 前置条件
+
+| 组件 | 版本 / 路径 | 说明 |
+| --- | --- | --- |
+| Nuclear Option | build `3f729f837227`（2026-12 当前） | 只用于编译引用，不随仓库分发 |
+| BepInEx | 5.4.23.5 | 编译引用 `BepInEx/core/BepInEx.dll` |
+| .NET SDK | 8+ / 10 | 构建 `netstandard2.1` 插件 |
+| Unity Editor | **2022.3.62f2c1**（中国版） | 必须与游戏一致，否则 bundle 可能无法加载 |
+| Unity 许可证 | 已激活 | batchmode 构建 shader 需要 |
+
+默认路径：
+
+```text
+游戏：E:\SteamLibrary\steamapps\common\Nuclear Option
+Unity：E:\Unity\Editor\Unity.exe
+```
+
+可用 `-GameDir` / `-UnityExe` 或环境变量 `NUCLEAR_OPTION_DIR` 覆盖。
+
+## 2. 构建 shader bundle
+
+```powershell
+.\tools\build-shaders.ps1
+# 或指定 Unity
+.\tools\build-shaders.ps1 -UnityExe "C:\Program Files\Unity\Hub\Editor\2022.3.62f2c1\Editor\Unity.exe"
+```
+
+产物：
+
+```text
+unity/Build/novisr.shaders          # 未压缩 AssetBundle
+dist/novisr.shaders                 # 自动复制
+unity/build-shaders.log             # Unity 日志（不提交）
+```
+
+Unity 工程只包含三个 shader 与一个 Editor 构建脚本，不包含任何游戏资产：
+
+```text
+unity/Assets/NOVISR/
+├── Depth.shader          Hidden/NOVISR/Depth
+├── Mask.shader           Hidden/NOVISR/Mask
+├── Composite.shader      Hidden/NOVISR/Composite
+└── Editor/BuildShaderBundle.cs
+```
+
+## 3. 构建插件
+
+```powershell
+.\tools\build.ps1
+# 或
+dotnet build src\NOVISR\NOVISR.csproj -c Release -p:GameDir="E:\...\Nuclear Option" -o dist
+```
+
+产物：
+
+```text
+dist/
+├── NOVISR.dll
+├── NOVISR.pdb
+├── NOVISR.deps.json
+└── novisr.shaders
+```
+
+`tools/build.ps1` 会打印 DLL 与 bundle 的 SHA256，便于记录发布。
+
+## 4. 一键构建
+
+```powershell
+.\tools\build-shaders.ps1
+.\tools\build.ps1
+```
+
+顺序不能反：`build.ps1` 只复制已存在的 bundle。
+
+## 5. 不自动部署
+
+构建脚本**不会**复制到游戏目录，也不会启动游戏。部署见 `docs/05-test-and-release.md` §1。
+
+## 6. 常见问题
+
+### Unity 退出但没生成 bundle
+
+查看 `unity/build-shaders.log` 末尾：
+
+- `No valid Unity Editor license found`：先在 Unity Hub 激活许可证。
+- `Shader error`：看具体 shader 与行号；本工程只依赖 `UnityCG.cginc`，不需要 URP 包。
+- `executeMethod` 找不到：确认脚本编译通过（`Library/ScriptAssemblies`），以及命名空间是 `NOVISR.Editor`。
+
+### 游戏日志报 bundle 缺失
+
+`novisr.shaders` 必须与 `NOVISR.dll` 在同一个插件文件夹：
+
+```text
+BepInEx/plugins/NOVISR/
+├── NOVISR.dll
+└── novisr.shaders
+```
+
+### 游戏日志报 bundle 不包含 shader
+
+- 检查 bundle 是否由 **2022.3.62f2c1** 构建；
+- 检查 shader 名是否仍是 `Hidden/NOVISR/Depth`、`Hidden/NOVISR/Mask`、`Hidden/NOVISR/Composite`；
+- 可用 AssetStudio 打开 `novisr.shaders` 确认资源列表。
+
+### 编译引用失败
+
+`NOVISR.csproj` 会校验：
+
+```text
+$(GameDir)\NuclearOption_Data\Managed\Assembly-CSharp.dll
+$(GameDir)\BepInEx\core\BepInEx.dll
+```
+
+缺任意一个都会在构建前给出明确错误。BepInEx 必须是 5.x，不是 6.x。
+
+### `System.IO.Compression` 版本冲突警告
+
+来自 Mirage 的引用，`MSB3277` 警告不影响插件运行；运行时使用游戏自带的程序集。

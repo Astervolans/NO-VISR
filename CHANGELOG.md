@@ -1,0 +1,48 @@
+# Changelog
+
+本项目遵循“每个可回退状态都有提交/标签”的原则。
+`visual/NNNN` 标签只在 5 场景截图验收通过后创建。
+
+## 0.1.0 — 2026-12-03
+
+从零重写，替换旧 `NOBNV` 原型。
+
+### 新增
+
+- 单程序集 `NOVISR.dll`：Core / Targets / Rendering / UI 分层。
+- URP 双 pass：
+  - `AfterRenderingTransparents`：非 MSAA 线性深度预通道 + 单通道 R8 分类 mask；
+  - `AfterRenderingPostProcessing`：加法全屏合成。
+- 一个目标集合：地图静态扫描（地形 + Statics 设施）+ 4Hz 单位刷新
+  （`Building` / `Aircraft` / `Missile` / `Ship` / `GroundVehicle`）。
+- `SolidClassifier`：按材质缓存不透明性；透明对象不写深度、不进 mask。
+- `FrameBatcher`：视锥/距离/角尺寸筛选 + `DrawMeshInstanced` + 持久批次。
+- Mask 二值边界轮廓：建筑/单位上下左右完整；地形与天空交界线。
+- 单通道 R8 mask，通道值 = `VisrCategory` 索引，点采样。
+- 水面只作为海岸线来源：`Water` 通道不填充、不描边；陆地/水边界输出海岸线。
+- 天空填充、地形填充、静态设施填充；8 组独立配色 + Simple mode。
+- 独立按键（默认 `V`）、主径向菜单 `VISR` 项、左上角 HUD。
+- 三个 shader（Depth / Mask / Composite）+ Unity 2022.3.62f2c1 工程与 batchmode 构建脚本。
+- `dist/` 发布 DLL + `novisr.shaders`；`tools/build.ps1`、`tools/build-shaders.ps1`。
+
+### 移除（相对旧原型）
+
+- 三张 ARGB32 mask、三次清屏、三套批处理；
+- 深度梯度轮廓（只在上缘出线）；
+- 以 mask alpha 判断海岸线；
+- 水面全屏代理参与填充/描边；
+- 任何地形预构建、CPU 深度采样、`renderer.isVisible` 作为唯一可见性判据。
+
+### 已知问题
+
+- 视觉尚未验收；没有 `visual/NNNN` 标签。
+- 天空判定依赖“没有不透明几何”；星空/太阳若为全屏 opaque 会影响天空填充。
+- opaque 队列里的伪透明材质仍会写 VISR 深度。
+- 同通道相邻建筑合并轮廓；合并城市网格无法拆单栋。
+- 静态 LOD 可能重复绘制，需在测试中评估。
+
+### 验证
+
+- `dotnet build`：0 警告 0 错误。
+- Unity batchmode：`novisr.shaders` 96,416 字节，包含 `Hidden/NOVISR/Depth`、`Mask`、`Composite` 三个 shader。
+- 未部署、未启动游戏。

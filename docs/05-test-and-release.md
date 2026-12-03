@@ -1,0 +1,134 @@
+# 05 — 测试与发布
+
+> **原则：没有截图证据的视觉状态，不算基线。**
+> 每次改动后按同一组机位重新截图；通过验收后打 `visual/NNNN` 标签。
+
+## 1. 部署（手动）
+
+本项目**不自动部署、不自动启动游戏**。测试前手动执行：
+
+```powershell
+# 1. 关闭游戏
+# 2. 删除旧插件（如果还装着 NOBNV，避免同时注入）
+Remove-Item "E:\SteamLibrary\steamapps\common\Nuclear Option\BepInEx\plugins\NOBNV" -Recurse -Force -ErrorAction SilentlyContinue
+
+# 3. 部署新插件
+$dst = "E:\SteamLibrary\steamapps\common\Nuclear Option\BepInEx\plugins\NOVISR"
+New-Item -ItemType Directory -Force $dst | Out-Null
+Copy-Item dist\NOVISR.dll, dist\novisr.shaders $dst -Force
+```
+
+启动游戏后检查 `BepInEx/LogOutput.log`：
+
+```text
+[Info   :   BepInEx] Loading [NO-VISR 0.1.0]
+[Info   :NO-VISR] VISR shaders loaded from ...\novisr.shaders.
+[Info   :NO-VISR] VISR renderer ready.
+[Info   :NO-VISR] Static scan '...': N terrain, M props; ...
+```
+
+如果出现 `Shader bundle missing` / `did not contain all three`，不要继续测试，先查构建。
+
+## 2. 固定测试场景（每次改动都跑）
+
+| # | 场景 | 机位 | 重点 |
+| --- | --- | --- | --- |
+| 1 | 夜间城市 | 低空/街区上方，尽量多建筑 | 建筑完整轮廓、填充、帧率 |
+| 2 | 海岸线/大片水面 | 海岸线正上方/斜视 | 只有一条海岸线；海面不亮；水下地形不亮 |
+| 3 | 机库/座舱 | 座舱视角 + 机库外 | 透明玻璃/座舱不被染色；帧率 |
+| 4 | 透明特效/黑物体 | 烟雾、火焰、灯光贴图附近 | 轮廓不被遮挡；透明物不填充；无黑洞 |
+| 5 | 飞机/地面单位特写 | 10–50 m 近距，俯视 + 仰视 | 上下左右完整轮廓；单位填充 |
+
+每个场景至少两张：**VISR 关闭 / 开启**，同一机位、同一时刻、同一天气。
+
+命名：
+
+```text
+testshots/2026-12-03/
+├── 01_city_off.png
+├── 01_city_on.png
+├── 02_coast_off.png
+├── 02_coast_on.png
+├── 03_cockpit_off.png
+├── 03_cockpit_on.png
+├── 04_smoke_off.png
+├── 04_smoke_on.png
+├── 05_unit_off.png
+└── 05_unit_on.png
+```
+
+## 3. 验收清单
+
+### 视觉
+
+- [ ] 地形：山脊/地形与天空的交界连续、完整；**没有**等高线或网格线；没有断裂。
+- [ ] 建筑：上、下、左、右都有轮廓；不是只有顶部。
+- [ ] 建筑：友方、敌方、中立都处理；地图元素建筑不是唯一被处理的。
+- [ ] 单位：空中/海上/地面都有轮廓 + 内部填充。
+- [ ] 地面：有低强度增亮，不是只有线。
+- [ ] 天空：有蓝色填充。
+- [ ] 海岸线：只有陆地与水面交界的一条线；海面不发光；水下地形不被点亮。
+- [ ] 云雾/烟雾/透明特效**不遮挡**轮廓。
+- [ ] 模型/建筑/地形**正常遮挡**轮廓。
+- [ ] 透明灯光贴图、玻璃、透明特效不被填充/描边，也不遮挡 VISR。
+- [ ] VISR 单独开、和夜视同时开都正确；同时开时 VISR 不被绿色滤镜改色。
+
+### 交互
+
+- [ ] `V` 可切换；改键后生效。
+- [ ] 主径向菜单有 `VISR` 项，可切换。
+- [ ] 左上角有 `VISR` 指示；`ShowHud=false` 时消失。
+- [ ] F1 配置界面能看到所有配置并实时生效。
+
+### 性能
+
+- [ ] 进入地图没有地形预构建卡顿/掉帧。
+- [ ] 场景 1（城市）：VISR 开/关的帧率差可接受；记录数字。
+- [ ] 机库/座舱/透明特效附近没有明显掉帧。
+- [ ] 没有“假物体/洞”导致的重复全量渲染。
+
+### 日志
+
+- [ ] 无 `NullReferenceException`、`ArgumentException`、`Shader property not found`。
+- [ ] 没有每帧刷屏的错误。
+- [ ] `VerboseLogging=true` 时批次数合理（城市 < 1000 批，视具体地图）。
+
+## 4. 视觉基线标签
+
+通过一次完整验收后：
+
+```powershell
+git add testshots/2026-12-03
+git commit -m "visual: baseline NNNN (city/coast/cockpit/smoke/unit)"
+git tag -a visual/NNNN -m "Visual baseline NNNN: all 5 scenes pass"
+```
+
+回退：
+
+```powershell
+git checkout visual/NNNN
+# 重新构建
+.\tools\build-shaders.ps1
+.\tools\build.ps1
+```
+
+标签规则：
+
+- `visual/NNNN` 只在**截图验收通过**后打。
+- 代码重构但视觉未验收：打 `code/NNNN`，不要打 `visual/`。
+- `v0.x.y` 是发布版本，必须指向一个 `visual/` 基线或明确标注未验收。
+
+## 5. 诊断表
+
+| 现象 | 优先检查 |
+| --- | --- |
+| 完全没有 VISR | 日志是否加载 bundle；`Enabled`/`StartEnabled`；主相机是否为 Base；`HasAnyTargets` |
+| 只有天空变蓝，没有地形线 | terrain 扫描数量；`terrainMaterial` 是否拿到；depth 是否被天空物体写满 |
+| 建筑只有上缘 | 是否误用了旧 shader；确认 bundle 是新的 `Composite` |
+| 建筑底部缺线 | 邻居分类是否把地形误判为同通道；`Mask` 的 ZWrite 是否打开 |
+| 海面整片发亮 | `Water` 通道是否被填了颜色；检查 `Palette`/shader 的 water 分支 |
+| 水下地形发亮 | 水面没有写进 mask；`WaterSource` 是否解析成功 |
+| 透明物遮挡轮廓 | 该材质是否在 opaque 队列；`SolidClassifier` 是否判为 solid |
+| 轮廓发绿/被夜视染色 | 合成是否在 `AfterRenderingPostProcessing`；是否误采样相机颜色 |
+| 城市掉帧 | 批次数、LOD 重复、`MinAngularSize`、`MaxDistance` |
+| 黑洞/重复渲染 | 是否出现两套深度来源；检查是否还有旧 NOBNV 同时加载 |

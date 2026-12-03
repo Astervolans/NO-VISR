@@ -124,3 +124,22 @@ AssetStudio/
 dist-local/
 out/
 *.zip
+
+# ---- Release artifacts (versioned intentionally) ----
+# The release folder is part of the deliverable: NOVISR.dll, its PDB and the
+# shader AssetBundle. Re-include it after the global *.dll / dist/ rules.
+!dist/
+!dist/**
+!dist/*.dll
+!dist/*.pdb
+!dist/*.shaders
+!dist/*.json
+
+# ---- Project files required for a fresh clone ----
+# The global *.csproj / packages/ rules must not hide the build inputs.
+!src/**/*.csproj
+!unity/Packages/
+!unity/Packages/**
+!archive/proto-0044-approx/src/NOBNV/NOBNV.csproj
+!archive/proto-0044-approx/unity/Packages/
+!archive/proto-0044-approx/unity/Packages/**
