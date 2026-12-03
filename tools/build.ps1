@@ -40,6 +40,12 @@ foreach ($name in @("NOVISR.dll", "NOVISR.pdb", "NOVISR.deps.json")) {
 }
 
 if (Test-Path $bundle) {
+    $newestShader = Get-ChildItem (Join-Path $root "unity\Assets\NOVISR") -Filter *.shader -File |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($newestShader -and (Get-Item $bundle).LastWriteTime -lt $newestShader.LastWriteTime) {
+        Write-Warning "unity/Build/novisr.shaders is older than $($newestShader.Name). Run tools/build-shaders.ps1."
+    }
+
     Copy-Item $bundle (Join-Path $dist "novisr.shaders") -Force
     Write-Host "Shader bundle copied from unity/Build."
 } elseif (Test-Path (Join-Path $dist "novisr.shaders")) {
@@ -60,5 +66,15 @@ $shaderBundle = Join-Path $dist "novisr.shaders"
 if (Test-Path $shaderBundle) {
     Write-Host ("novisr.shaders SHA256: " + (Get-FileHash $shaderBundle -Algorithm SHA256).Hash)
 }
+
+# Release manifest: one hash per file, SHA256SUMS-compatible.
+$sumFile = Join-Path $dist "SHA256SUMS"
+Get-ChildItem $dist -File |
+    Where-Object { $_.Name -ne "SHA256SUMS" } |
+    Sort-Object Name |
+    ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash, $_.Name } |
+    Set-Content -Encoding ASCII $sumFile
+Write-Host "Wrote dist\SHA256SUMS."
+
 Write-Host ""
 Write-Host "This script does NOT deploy to the game. Copy dist\ into BepInEx\plugins\NOVISR\ yourself."

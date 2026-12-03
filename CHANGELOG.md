@@ -46,4 +46,6 @@
 - `dotnet build`：0 警告 0 错误。
 - Unity batchmode：`novisr.shaders` 96,608 字节，包含 `Hidden/NOVISR/Depth`、`Mask`、`Composite` 三个 shader。
 - `dist/NOVISR.dll` 0 警告 0 错误；bundle 由 AssetStudio 验证恰好包含 3 个 Shader 资源。
+- `dist/SHA256SUMS` 记录本次发布文件的 SHA256。
+- 在干净 clone 中验证：`dotnet build` 与 `tools/build-shaders.ps1` 都能从仓库内容重建。
 - 未部署、未启动游戏。

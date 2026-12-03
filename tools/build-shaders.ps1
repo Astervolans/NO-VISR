@@ -32,10 +32,23 @@ if (Test-Path $versionFile) {
 }
 
 Write-Host "Building shader AssetBundle with $UnityExe"
+$startTime = Get-Date
 & $UnityExe -batchmode -nographics -quit -projectPath $project `
     -executeMethod NOVISR.Editor.BuildShaderBundle.Build `
     -logFile $log
 $exitCode = $LASTEXITCODE
+
+# Unity can return a little before the output file is visible to this process
+# (filesystem/AV flush). Wait for a bundle written after this run started.
+for ($i = 0; $i -lt 40; $i++) {
+    if (Test-Path $bundle) {
+        $info = Get-Item $bundle
+        if ($info.Length -gt 0 -and $info.LastWriteTime -ge $startTime.AddSeconds(-2)) {
+            break
+        }
+    }
+    Start-Sleep -Milliseconds 500
+}
 
 if (-not (Test-Path $bundle)) {
     Write-Host "Unity exited with $exitCode. Last log lines:"
