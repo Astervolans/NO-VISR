@@ -101,3 +101,26 @@ target/
 *.pem
 *.key
 secrets.json
+
+# ---- Local decompilation / tooling (never commit) ----
+ref/
+.tools/
+ILSpy/
+AssetStudio/
+
+# ---- Archived prototype: binaries are intentional and versioned ----
+# The snapshot must stay reproducible, so its DLL/PDB/bundle are re-included
+# after the global *.dll / dist/ / artifacts/ rules above.
+!archive/proto-0044-approx/artifacts/
+!archive/proto-0044-approx/artifacts/**
+!archive/proto-0044-approx/artifacts/dist/
+!archive/proto-0044-approx/artifacts/dist/**
+!archive/proto-0044-approx/artifacts/recovered-0204/
+!archive/proto-0044-approx/artifacts/recovered-0204/**
+!archive/proto-0044-approx/**/*.dll
+!archive/proto-0044-approx/**/*.pdb
+
+# ---- Local build/deploy outputs (new project) ----
+dist-local/
+out/
+*.zip
