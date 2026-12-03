@@ -276,6 +276,9 @@ namespace NOVISR.Rendering
             }
             catch (Exception e)
             {
+                // Never leave URP rendering into the VISR depth/mask targets after
+                // a failed pass: restore the camera targets first, then report.
+                SafeRestoreCameraTarget(context, renderingData.cameraData.renderer);
                 ReportError("mask pass", e);
             }
         }
@@ -357,6 +360,27 @@ namespace NOVISR.Rendering
                 cmd.SetRenderTarget(color, depth);
             else
                 cmd.SetRenderTarget(color);
+        }
+
+        private static void SafeRestoreCameraTarget(ScriptableRenderContext context, ScriptableRenderer renderer)
+        {
+            if (renderer == null || renderer.cameraColorTargetHandle == null)
+                return;
+
+            CommandBuffer cmd = CommandBufferPool.Get("NOVISR Restore");
+            try
+            {
+                RestoreCameraTarget(cmd, renderer);
+                context.ExecuteCommandBuffer(cmd);
+            }
+            catch
+            {
+                // Nothing else we can do; the next URP pass will configure its own target.
+            }
+            finally
+            {
+                CommandBufferPool.Release(cmd);
+            }
         }
 
         // ------------------------------------------------------------------

@@ -5,7 +5,7 @@ Nuclear Option 的 **VISR 热融合轮廓** 客户端 Mod（BepInEx 5 + URP）�
 在 VISR 模式下，用 GPU 着色器为地形、建筑、地面/海上/空中单位叠加**类似热融合的轮廓与增强填充**；
 轮廓的遮挡关系由一份非 MSAA 深度预通道统一决定：**云雾/烟雾/透明特效不能遮挡轮廓，而模型、建筑、地形必须正常遮挡**。
 
-> **状态：0.1.0 重写版，代码与构建已验证，视觉尚未验收。**
+> **状态：0.1.1 重写版，代码与构建已验证，视觉尚未验收。**
 > 旧原型 `NOBNV` 已归档在 [`archive/proto-0044-approx/`](archive/proto-0044-approx/)，标签 `proto/0044-approx`。
 > 新实现没有沿用旧管线的三 mask / 深度梯度轮廓 / 全屏水代理。
 > 首次测试请严格按 [`docs/05-test-and-release.md`](docs/05-test-and-release.md) 的 5 个场景截图；
@@ -146,7 +146,7 @@ AfterRenderingPostProcessing
 ## 版本与基线
 
 - `proto/0044-approx`：旧原型快照，**不是**视觉基线。
-- `v0.1.0`：重写版代码+构建基线，**视觉未验收**。
+- `v0.1.1`：当前代码+构建基线（异常恢复修复），**视觉未验收**。`v0.1.0` 为首次重写基线。
 - `visual/NNNN`：按 `docs/05-test-and-release.md` 通过 5 场景截图验收后打标签。
 
 回退：
