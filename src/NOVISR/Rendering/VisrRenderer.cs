@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -37,6 +38,8 @@ namespace NOVISR.Rendering
         private readonly VisrTargets _targets = new VisrTargets();
         private readonly ShaderBundle _bundle = new ShaderBundle();
 
+        private int _packedMaskPass;
+        private int _packedCompositePass;
         private Material _depthMaterial;
         private Material _compositeMaterial;
         private Material[] _maskMaterials;
@@ -52,6 +55,10 @@ namespace NOVISR.Rendering
         private string _lastMapName;
         private int _lastEnqueueFrame = -1;
         private float _lastErrorTime;
+        private int _configRevision;
+        private int _appliedConfigRevision = -1;
+        private ColorSpace _appliedColorSpace;
+        private RenderTexture _boundMask;
 
         internal TargetRegistry Registry => _registry;
         internal VisrState State => _state;
@@ -77,6 +84,7 @@ namespace NOVISR.Rendering
             }
 
             RenderPipelineManager.beginCameraRendering += OnBeginCameraRendering;
+            _config.File.SettingChanged += OnSettingChanged;
             _registered = true;
         }
 
@@ -102,6 +110,8 @@ namespace NOVISR.Rendering
             }
 
             _compositeMaterial = NewMaterial(_bundle.CompositeShader, "NOVISR Composite");
+            _packedMaskPass = _maskMaterials[0].FindPass("NOVISR_PACKED_MASK");
+            _packedCompositePass = _compositeMaterial.FindPass("NOVISR_PACKED_COMPOSITE");
             _fullscreenQuad = CreateFullscreenQuad(flipV: false);
             _fullscreenQuadFlipped = CreateFullscreenQuad(flipV: true);
 
@@ -252,7 +262,7 @@ namespace NOVISR.Rendering
                     return;
 
                 RenderTextureDescriptor descriptor = renderingData.cameraData.cameraTargetDescriptor;
-                if (!_targets.Ensure(descriptor.width, descriptor.height))
+                if (!_targets.Ensure(descriptor.width, descriptor.height, _packedMaskPass >= 0 && _packedCompositePass >= 0))
                     return;
 
                 if (_lastMapName != _registry.MapName)
@@ -261,7 +271,6 @@ namespace NOVISR.Rendering
                     _batcher.Reset();
                 }
 
-                _palette.Refresh(_config);
                 _batcher.Build(_registry, camera, GetCockpitHiddenUnit(), _config);
                 _maskYFlipped = renderingData.cameraData.IsCameraProjectionMatrixFlipped();
 
@@ -281,9 +290,9 @@ namespace NOVISR.Rendering
                 {
                     _loggedFirstFrame = true;
                     Log.Always(string.Format(
-                        "VISR first mask: visible={0}, parts={1}, batches={2}, direct={3}, rt={4}x{5}, map='{6}'.",
+                        "VISR first mask: visible={0}, parts={1}, batches={2}, direct={3}, rt={4}x{5}, map='{6}', packed={7}.",
                         _batcher.VisibleCount, _batcher.DrawnPartCount, _batcher.ActiveBatchCount,
-                        _batcher.SkinnedCount, _targets.Width, _targets.Height, _registry.MapName));
+                        _batcher.SkinnedCount, _targets.Width, _targets.Height, _registry.MapName, _targets.Packed));
                 }
 
                 if (_config.VerboseLogging.Value && Time.frameCount % 120 == 0)
@@ -315,36 +324,36 @@ namespace NOVISR.Rendering
 
         private void RenderMask(CommandBuffer cmd, Camera camera, ScriptableRenderer renderer)
         {
-            cmd.SetRenderTarget(_targets.Mask.colorBuffer, _targets.Depth.depthBuffer);
-            cmd.ClearRenderTarget(false, true, Color.clear);
+            // The packed target is already bound and both channels were cleared in the prepass.
+            int maskPass = _targets.Packed ? _packedMaskPass : 0;
+            if (!_targets.Packed)
+            {
+                cmd.SetRenderTarget(_targets.Mask.colorBuffer, _targets.Depth.depthBuffer);
+                cmd.ClearRenderTarget(false, true, Color.clear);
+            }
 
-            _batcher.Draw(cmd, _maskMaterials);
+            _batcher.Draw(cmd, _maskMaterials, maskPass);
 
-            DrawWater(cmd, camera, _maskMaterials[(int)VisrCategory.Water]);
-
-            // Write water-surface linear depth after the solid mask pass so coastlines
-            // can distinguish true shorelines (terrain touching water) from ridges
-            // silhouetted against distant ocean without risking water/seabed Z-fighting.
-            cmd.SetRenderTarget(_targets.Depth.colorBuffer, _targets.Depth.depthBuffer);
-            DrawWater(cmd, camera, _depthMaterial);
+            if (_registry.Water.TryGetDraw(camera, _registry.MapSize, out Mesh mesh, out Matrix4x4 matrix) && mesh != null)
+            {
+                int count = mesh.subMeshCount;
+                DrawWater(cmd, mesh, matrix, count, _maskMaterials[(int)VisrCategory.Water], maskPass);
+                // Both passes use the same water surface, including the camera-following proxy.
+                if (!_targets.Packed)
+                    cmd.SetRenderTarget(_targets.Depth.colorBuffer, _targets.Depth.depthBuffer);
+                DrawWater(cmd, mesh, matrix, count, _depthMaterial, 0);
+            }
 
             RestoreCameraTarget(cmd, renderer);
         }
 
-        private void DrawWater(CommandBuffer cmd, Camera camera, Material material)
+        private static void DrawWater(CommandBuffer cmd, Mesh mesh, Matrix4x4 matrix, int submeshCount, Material material, int pass)
         {
             if (material == null)
                 return;
 
-            if (!_registry.Water.TryGetDraw(camera, _registry.MapSize, out Mesh mesh, out Matrix4x4 matrix))
-                return;
-
-            if (mesh == null)
-                return;
-
-            int submeshCount = mesh.subMeshCount;
             for (int i = 0; i < submeshCount; i++)
-                cmd.DrawMesh(mesh, matrix, material, i, 0);
+                cmd.DrawMesh(mesh, matrix, material, i, pass);
         }
 
         private static void RestoreCameraTarget(CommandBuffer cmd, ScriptableRenderer renderer)
@@ -411,7 +420,7 @@ namespace NOVISR.Rendering
                     bool flipV = SystemInfo.graphicsUVStartsAtTop && (_maskYFlipped == compositeYFlipped);
                     Mesh quad = flipV ? _fullscreenQuadFlipped : _fullscreenQuad;
 
-                    cmd.DrawMesh(quad, Matrix4x4.identity, _compositeMaterial, 0, 0);
+                    cmd.DrawMesh(quad, Matrix4x4.identity, _compositeMaterial, 0, _targets.Packed ? _packedCompositePass : 0);
                     context.ExecuteCommandBuffer(cmd);
                 }
                 finally
@@ -425,8 +434,21 @@ namespace NOVISR.Rendering
             }
         }
 
+        private void OnSettingChanged(object sender, EventArgs args)
+        {
+            Interlocked.Increment(ref _configRevision);
+        }
+
         private void ApplyCompositeProperties()
         {
+            int revision = Volatile.Read(ref _configRevision);
+            ColorSpace colorSpace = QualitySettings.activeColorSpace;
+            // VisrTargets recreates the mask and depth as a pair on resize.
+            if (_appliedConfigRevision == revision && _appliedColorSpace == colorSpace &&
+                ReferenceEquals(_boundMask, _targets.Mask))
+                return;
+
+            _palette.Refresh(_config);
             Material material = _compositeMaterial;
             Color[] outline = _palette.Outline;
             Color[] fill = _palette.Fill;
@@ -470,6 +492,9 @@ namespace NOVISR.Rendering
             material.SetColor(ShaderIds.CoastColor, _palette.Coast);
             material.SetFloat(ShaderIds.CoastWidth, _palette.CoastWidth);
             material.SetFloat(ShaderIds.CoastStrength, _palette.CoastStrength);
+            _boundMask = _targets.Mask;
+            _appliedColorSpace = colorSpace;
+            _appliedConfigRevision = revision;
         }
 
         // ------------------------------------------------------------------
@@ -490,6 +515,7 @@ namespace NOVISR.Rendering
             if (_registered)
             {
                 RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
+                _config.File.SettingChanged -= OnSettingChanged;
                 _registered = false;
             }
 

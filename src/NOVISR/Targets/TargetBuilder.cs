@@ -12,19 +12,19 @@ namespace NOVISR.Targets
         /// renderer is a shadow-only/hidden proxy, has no mesh, or every submesh
         /// was classified as non-solid (transparent, water, particle, ...).
         /// </summary>
-        internal static SolidPart[] BuildParts(Renderer renderer, SolidClassifier classifier)
+        internal static int[] GetSolidSubmeshes(Renderer renderer, SolidClassifier classifier, List<Material> materials, out Mesh mesh)
         {
+            mesh = null;
             if (renderer == null || classifier == null)
                 return null;
 
             if (renderer.shadowCastingMode == ShadowCastingMode.ShadowsOnly || renderer.forceRenderingOff)
                 return null;
 
-            Material[] materials = renderer.sharedMaterials;
-            if (materials == null || materials.Length == 0)
+            renderer.GetSharedMaterials(materials);
+            if (materials.Count == 0)
                 return null;
 
-            Mesh mesh = null;
             int count;
 
             if (renderer is MeshRenderer)
@@ -33,7 +33,7 @@ namespace NOVISR.Targets
                 {
                     // Static-batched renderers reference a shared combined mesh; leave Mesh null
                     // so FrameBatcher uses CommandBuffer.DrawRenderer with local material slots.
-                    count = materials.Length;
+                    count = materials.Count;
                 }
                 else
                 {
@@ -42,7 +42,7 @@ namespace NOVISR.Targets
                         return null;
 
                     mesh = filter.sharedMesh;
-                    count = Math.Min(mesh.subMeshCount, materials.Length);
+                    count = Math.Min(mesh.subMeshCount, materials.Count);
                 }
             }
             else if (renderer is SkinnedMeshRenderer skinned)
@@ -50,7 +50,7 @@ namespace NOVISR.Targets
                 if (skinned.sharedMesh == null)
                     return null;
 
-                count = Math.Min(skinned.sharedMesh.subMeshCount, materials.Length);
+                count = Math.Min(skinned.sharedMesh.subMeshCount, materials.Count);
             }
             else
             {
@@ -60,19 +60,19 @@ namespace NOVISR.Targets
             if (count <= 0)
                 return null;
 
-            List<SolidPart> parts = null;
+            List<int> submeshes = null;
             for (int i = 0; i < count; i++)
             {
                 if (!classifier.IsSolid(materials[i]))
                     continue;
 
-                if (parts == null)
-                    parts = new List<SolidPart>(count);
+                if (submeshes == null)
+                    submeshes = new List<int>(count);
 
-                parts.Add(new SolidPart(renderer, mesh, i));
+                submeshes.Add(i);
             }
 
-            return parts?.ToArray();
+            return submeshes?.ToArray();
         }
     }
 }

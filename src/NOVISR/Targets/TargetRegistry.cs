@@ -14,12 +14,6 @@ namespace NOVISR.Targets
         internal int Signature;
     }
 
-    internal struct AirbaseStructure
-    {
-        internal TargetEntry Entry;
-        internal Airbase Airbase;
-    }
-
     /// <summary>
     /// One scan for static map geometry, plus a low-frequency unit refresh.
     /// Every renderer that can enter the VISR mask is classified once here; the
@@ -43,9 +37,11 @@ namespace NOVISR.Targets
         private readonly List<Unit> _removeUnits = new List<Unit>(32);
         private readonly List<Unit> _extraUnits = new List<Unit>(128);
         private readonly List<Airbase> _airbases = new List<Airbase>(32);
-        private readonly List<AirbaseStructure> _airbaseStructures = new List<AirbaseStructure>(256);
+        private readonly Dictionary<Airbase, List<TargetEntry>> _airbaseStructures = new Dictionary<Airbase, List<TargetEntry>>();
         private readonly HashSet<Renderer> _rendererSet = new HashSet<Renderer>();
         private readonly List<Renderer> _rendererList = new List<Renderer>(32);
+        private readonly List<Renderer> _hierarchyRenderers = new List<Renderer>(32);
+        private readonly List<Material> _sharedMaterials = new List<Material>(8);
         private readonly List<MeshRenderer> _staticCandidates = new List<MeshRenderer>(2048);
         private readonly Dictionary<Component, float> _staticRadiusCache = new Dictionary<Component, float>(256);
         private readonly Dictionary<LODGroup, LodGroupInfo> _lodGroupCache = new Dictionary<LODGroup, LodGroupInfo>(256);
@@ -242,15 +238,10 @@ namespace NOVISR.Targets
                 }
 
                 bool isTerrain = IsTerrain(renderer);
-                VisrCategory category;
                 float groupRadius = 0f;
                 Airbase ownerAirbase = null;
 
-                if (isTerrain)
-                {
-                    category = VisrCategory.Terrain;
-                }
-                else
+                if (!isTerrain)
                 {
                     int layer = renderer.gameObject.layer;
                     if (!_config.IncludeStatics.Value || !IsStaticLayer(layer))
@@ -277,12 +268,9 @@ namespace NOVISR.Targets
                     }
 
                     ownerAirbase = ResolveStaticAirbase(renderer);
-                    category = ownerAirbase != null
-                        ? FactionResolver.ResolveAirbase(ownerAirbase, _localFaction)
-                        : VisrCategory.Terrain;
                 }
 
-                TargetEntry entry = BuildEntry(renderer, category, groupRadius, onlyMeshRenderer: true, isTerrainSurface: isTerrain);
+                TargetEntry entry = BuildEntry(renderer, VisrCategory.Terrain, groupRadius, onlyMeshRenderer: true, isTerrainSurface: isTerrain);
                 if (entry == null)
                 {
                     skippedUnsupported++;
@@ -293,11 +281,7 @@ namespace NOVISR.Targets
                 _staticRegistered.Add(renderer);
                 if (ownerAirbase != null)
                 {
-                    _airbaseStructures.Add(new AirbaseStructure
-                    {
-                        Entry = entry,
-                        Airbase = ownerAirbase,
-                    });
+                    RegisterAirbaseStructure(ownerAirbase, entry);
                     airbaseProps++;
                 }
 
@@ -587,8 +571,8 @@ namespace NOVISR.Targets
             if (onlyMeshRenderer && !(renderer is MeshRenderer))
                 return null;
 
-            SolidPart[] parts = TargetBuilder.BuildParts(renderer, _classifier);
-            if (parts == null || parts.Length == 0)
+            int[] submeshes = TargetBuilder.GetSolidSubmeshes(renderer, _classifier, _sharedMaterials, out Mesh mesh);
+            if (submeshes == null || submeshes.Length == 0)
                 return null;
 
             Transform tf = renderer.transform;
@@ -640,7 +624,8 @@ namespace NOVISR.Targets
                 Transform = tf,
                 LayerBit = 1 << renderer.gameObject.layer,
                 Category = category,
-                Parts = parts,
+                Mesh = mesh,
+                SolidSubmeshes = submeshes,
                 LocalCenter = localCenter,
                 BoundingRadius = boundingRadius,
                 StaticCenter = staticCenter,
@@ -718,6 +703,34 @@ namespace NOVISR.Targets
                 TransitionHeights = heights,
                 LodRenderers = renderers,
             };
+        }
+
+        private void RegisterAirbaseStructure(Airbase airbase, TargetEntry entry)
+        {
+            if (!_airbaseStructures.TryGetValue(airbase, out List<TargetEntry> entries))
+            {
+                entries = new List<TargetEntry>();
+                _airbaseStructures.Add(airbase, entries);
+            }
+            entry.Category = entries.Count == 0
+                ? FactionResolver.ResolveAirbase(airbase, _localFaction)
+                : entries[0].Category;
+            entries.Add(entry);
+        }
+
+        private void RefreshAirbaseCategories()
+        {
+            foreach (var pair in _airbaseStructures)
+            {
+                if (pair.Key == null)
+                    continue;
+                List<TargetEntry> entries = pair.Value;
+                VisrCategory category = FactionResolver.ResolveAirbase(pair.Key, _localFaction);
+                if (entries[0].Category == category)
+                    continue;
+                foreach (TargetEntry entry in entries)
+                    entry.Category = category;
+            }
         }
 
         private void ClearStatics()
@@ -851,12 +864,7 @@ namespace NOVISR.Targets
                 RefreshExtraUnits();
             }
 
-            for (int i = 0; i < _airbaseStructures.Count; i++)
-            {
-                AirbaseStructure structure = _airbaseStructures[i];
-                if (structure.Entry != null && structure.Airbase != null)
-                    structure.Entry.Category = FactionResolver.ResolveAirbase(structure.Airbase, _localFaction);
-            }
+            RefreshAirbaseCategories();
 
             List<Unit> allUnits;
             try
@@ -919,21 +927,14 @@ namespace NOVISR.Targets
                 if (!TryResolveCategory(unit, out VisrCategory category))
                     continue;
 
-                if (_unitGroups.TryGetValue(unit, out UnitGroup group))
+                int signature = ComputeUnitSignature(unit);
+                if (_unitGroups.TryGetValue(unit, out UnitGroup group) && group.Signature == signature)
                 {
                     SetCategory(group, category);
-
-                    int signature = ComputeUnitSignature(unit);
-                    if (group.Signature != signature)
-                    {
-                        group.Signature = signature;
-                        RebuildUnit(unit, group, category);
-                    }
                 }
                 else
                 {
-                    group = BuildUnitGroup(unit, category);
-                    _unitGroups.Add(unit, group);
+                    _unitGroups[unit] = BuildUnitGroup(unit, category, signature);
                 }
             }
         }
@@ -1004,7 +1005,7 @@ namespace NOVISR.Targets
             return false;
         }
 
-        private UnitGroup BuildUnitGroup(Unit unit, VisrCategory category)
+        private UnitGroup BuildUnitGroup(Unit unit, VisrCategory category, int signature)
         {
             _rendererSet.Clear();
             _rendererList.Clear();
@@ -1092,7 +1093,7 @@ namespace NOVISR.Targets
                 {
                     Unit = unit,
                     Entries = Array.Empty<TargetEntry>(),
-                    Signature = ComputeUnitSignature(unit),
+                    Signature = signature,
                 };
             }
 
@@ -1114,15 +1115,8 @@ namespace NOVISR.Targets
             {
                 Unit = unit,
                 Entries = entries.ToArray(),
-                Signature = ComputeUnitSignature(unit),
+                Signature = signature,
             };
-        }
-
-        private void RebuildUnit(Unit unit, UnitGroup group, VisrCategory category)
-        {
-            UnitGroup rebuilt = BuildUnitGroup(unit, category);
-            group.Entries = rebuilt.Entries;
-            group.Signature = rebuilt.Signature;
         }
 
         private void CollectRenderers(Transform root, Unit owner, List<Renderer> output)
@@ -1130,14 +1124,15 @@ namespace NOVISR.Targets
             if (root == null)
                 return;
 
-            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
-            for (int i = 0; i < renderers.Length; i++)
-                AddSingleRenderer(renderers[i], owner, output);
+            root.GetComponentsInChildren(true, _hierarchyRenderers);
+            for (int i = 0; i < _hierarchyRenderers.Count; i++)
+                AddSingleRenderer(_hierarchyRenderers[i], owner, output);
+            _hierarchyRenderers.Clear();
         }
 
         private void AddSingleRenderer(Renderer renderer, Unit owner, List<Renderer> output)
         {
-            if (renderer == null)
+            if (renderer == null || !_rendererSet.Add(renderer))
                 return;
 
             if (!(renderer is MeshRenderer) && !(renderer is SkinnedMeshRenderer))
@@ -1150,10 +1145,8 @@ namespace NOVISR.Targets
             if (parentUnit != null && parentUnit != owner)
                 return;
 
-            if (renderer.sharedMaterials.Length == 0)
-                return;
-
-            if (!_rendererSet.Add(renderer))
+            renderer.GetSharedMaterials(_sharedMaterials);
+            if (_sharedMaterials.Count == 0)
                 return;
 
             output.Add(renderer);
@@ -1302,6 +1295,8 @@ namespace NOVISR.Targets
 
         private static void SetCategory(UnitGroup group, VisrCategory category)
         {
+            if (group.Entries.Length == 0 || group.Entries[0].Category == category)
+                return;
             for (int i = 0; i < group.Entries.Length; i++)
                 group.Entries[i].Category = category;
         }
@@ -1314,6 +1309,7 @@ namespace NOVISR.Targets
             _extraUnits.Clear();
             _rendererSet.Clear();
             _rendererList.Clear();
+            _sharedMaterials.Clear();
             _lodGroupCache.Clear();
         }
 

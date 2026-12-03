@@ -10,6 +10,7 @@ namespace NOVISR.Core
     /// </summary>
     internal sealed class VisrConfig
     {
+        internal ConfigFile File { get; }
         // ------------------------------------------------------------------
         // General
         // ------------------------------------------------------------------
@@ -82,6 +83,7 @@ namespace NOVISR.Core
 
         internal VisrConfig(ConfigFile file)
         {
+            File = file;
             // -- General ---------------------------------------------------
             Enabled = file.Bind("1. General", "Enabled", true,
                 "Master switch for the whole VISR renderer. Turning this off costs nothing.");

@@ -15,7 +15,7 @@ namespace NOVISR.Rendering
     ///    max distance and minimum angular size.
     ///  - Geometry is grouped by (mesh, submesh, category). Skinned meshes use
     ///    DrawRenderer because they cannot be instanced.
-    ///  - Matrices are copied into persistent lists only; no per-frame allocation
+    ///  - Matrices are written into persistent draw buffers; no per-frame allocation
     ///    once the buffers have grown.
     /// </summary>
     internal sealed class FrameBatcher
@@ -62,9 +62,8 @@ namespace NOVISR.Rendering
             internal Mesh Mesh;
             internal int Submesh;
             internal VisrCategory Category;
-            internal readonly List<Matrix4x4> Matrices = new List<Matrix4x4>(64);
-            internal Matrix4x4[] Buffer;
-            internal bool Active;
+            internal Matrix4x4[] Matrices = new Matrix4x4[4];
+            internal int Count;
         }
 
         private struct DirectDraw
@@ -97,7 +96,6 @@ namespace NOVISR.Rendering
         private int _cullingMask;
         private Unit _cockpitUnit;
         private float _maxDistance;
-        private float _maxDistanceSq;
         private float _minAngularSize;
         private bool _isOrtho;
         private float _lodScale;
@@ -127,15 +125,13 @@ namespace NOVISR.Rendering
             for (int i = 0; i < _activeBatches.Count; i++)
             {
                 Batch b = _activeBatches[i];
-                b.Matrices.Clear();
-                b.Active = false;
+                b.Count = 0;
             }
 
             for (int i = 0; i < _activeDepthBatches.Count; i++)
             {
                 Batch db = _activeDepthBatches[i];
-                db.Matrices.Clear();
-                db.Active = false;
+                db.Count = 0;
             }
 
             _activeBatches.Clear();
@@ -165,7 +161,6 @@ namespace NOVISR.Rendering
             _cullingMask = camera.cullingMask;
             _cockpitUnit = cockpitUnit;
             _maxDistance = Mathf.Max(1f, config.MaxDistance.Value);
-            _maxDistanceSq = _maxDistance * _maxDistance;
             _minAngularSize = Mathf.Max(0f, config.MinAngularSize.Value);
 
             _isOrtho = camera.orthographic;
@@ -204,44 +199,52 @@ namespace NOVISR.Rendering
                     continue;
 
                 _visibleCount++;
-                Matrix4x4 matrix = entry.Transform.localToWorldMatrix;
-
-                for (int p = 0; p < entry.Parts.Length; p++)
+                Mesh mesh = entry.Mesh;
+                _partCount += entry.SolidSubmeshes.Length;
+                if (mesh == null)
                 {
-                    SolidPart part = entry.Parts[p];
-                    if (part.Renderer == null)
-                        continue;
+                    foreach (int submesh in entry.SolidSubmeshes)
+                        _directDraws.Add(new DirectDraw { Renderer = entry.Renderer, Submesh = submesh, Category = entry.Category });
+                    continue;
+                }
 
-                    AddPart(part, entry.Category, matrix);
+                Matrix4x4 matrix = entry.Transform.localToWorldMatrix;
+                int meshId = mesh.GetInstanceID();
+                foreach (int submesh in entry.SolidSubmeshes)
+                {
+                    AddToBatch(_batches, _activeBatches, new BatchKey(meshId, submesh, (int)entry.Category),
+                        mesh, submesh, entry.Category, matrix);
+                    AddToBatch(_depthBatches, _activeDepthBatches, new BatchKey(meshId, submesh, 0),
+                        mesh, submesh, VisrCategory.None, matrix);
                 }
             }
         }
 
         private bool IsVisible(TargetEntry entry)
         {
-            Renderer renderer = entry.Renderer;
-            if (renderer == null || !renderer.enabled || renderer.forceRenderingOff)
-                return false;
-
-            if (_cockpitUnit != null && entry.OwnerUnit == _cockpitUnit)
-                return false;
-
-            if (!renderer.gameObject.activeInHierarchy)
-                return false;
-
             if ((_cullingMask & entry.LayerBit) == 0)
                 return false;
 
+            // Most map props can be rejected using scan-time data alone.
+            if (entry.HasStaticCenter && !IsInView(entry, entry.StaticCenter + _originDelta, entry.BoundingRadius))
+                return false;
+
+            Renderer renderer = entry.Renderer;
+            if (renderer == null || !renderer.enabled || renderer.forceRenderingOff ||
+                !renderer.gameObject.activeInHierarchy || (_cockpitUnit != null && entry.OwnerUnit == _cockpitUnit))
+                return false;
+
+            if (!entry.HasStaticCenter && !IsDynamicBoundsInView(entry, renderer))
+                return false;
+
+            return entry.Lod.Info == null || IsLodActive(entry);
+        }
+
+        private bool IsDynamicBoundsInView(TargetEntry entry, Renderer renderer)
+        {
             Vector3 center;
             float radius;
-            if (entry.HasStaticCenter)
-            {
-                center.x = entry.StaticCenter.x + _originDelta.x;
-                center.y = entry.StaticCenter.y + _originDelta.y;
-                center.z = entry.StaticCenter.z + _originDelta.z;
-                radius = entry.BoundingRadius;
-            }
-            else if (!entry.UseLiveBounds)
+            if (!entry.UseLiveBounds)
             {
                 center = entry.Transform.TransformPoint(entry.LocalCenter);
                 radius = entry.BoundingRadius;
@@ -261,6 +264,11 @@ namespace NOVISR.Rendering
                 }
             }
 
+            return IsInView(entry, center, radius);
+        }
+
+        private bool IsInView(TargetEntry entry, Vector3 center, float radius)
+        {
             float testRadius = Mathf.Max(2f, radius * 1.15f);
             float dx = center.x - _cameraPosition.x;
             float dy = center.y - _cameraPosition.y;
@@ -307,9 +315,6 @@ namespace NOVISR.Rendering
                         return false;
                 }
             }
-
-            if (entry.Lod.Info != null && !IsLodActive(entry))
-                return false;
 
             return true;
         }
@@ -379,22 +384,7 @@ namespace NOVISR.Rendering
             }
 
             fallbackLod = -1;
-            for (int i = len - 1; i >= 0; i--)
-            {
-                if (HasRegisteredRenderer(lodRenderers[i]))
-                {
-                    fallbackLod = i;
-                    break;
-                }
-            }
-
-            if (candidate < 0)
-            {
-                resolvedLod = -1;
-                return;
-            }
-
-            for (int i = candidate; i < len; i++)
+            for (int i = candidate; i >= 0 && i < len; i++)
             {
                 if (HasRegisteredRenderer(lodRenderers[i]))
                 {
@@ -403,7 +393,17 @@ namespace NOVISR.Rendering
                 }
             }
 
-            resolvedLod = fallbackLod;
+            // Only look for a fallback if no candidate was drawable. Slots from
+            // candidate onward have already been checked.
+            for (int i = (candidate < 0 ? len : candidate) - 1; i >= 0; i--)
+            {
+                if (HasRegisteredRenderer(lodRenderers[i]))
+                {
+                    fallbackLod = i;
+                    break;
+                }
+            }
+            resolvedLod = candidate < 0 ? -1 : fallbackLod;
         }
 
         private bool HasRegisteredRenderer(Renderer[] renderers)
@@ -427,28 +427,6 @@ namespace NOVISR.Rendering
             return false;
         }
 
-        private void AddPart(SolidPart part, VisrCategory category, Matrix4x4 matrix)
-        {
-            _partCount++;
-
-            if (part.Mesh == null)
-            {
-                _directDraws.Add(new DirectDraw
-                {
-                    Renderer = part.Renderer,
-                    Submesh = part.Submesh,
-                    Category = category,
-                });
-                return;
-            }
-
-            int meshId = part.Mesh.GetInstanceID();
-            AddToBatch(_batches, _activeBatches, new BatchKey(meshId, part.Submesh, (int)category),
-                part.Mesh, part.Submesh, category, matrix);
-            AddToBatch(_depthBatches, _activeDepthBatches, new BatchKey(meshId, part.Submesh, 0),
-                part.Mesh, part.Submesh, VisrCategory.None, matrix);
-        }
-
         private static void AddToBatch(
             Dictionary<BatchKey, Batch> table,
             List<Batch> activeList,
@@ -469,13 +447,11 @@ namespace NOVISR.Rendering
                 table.Add(key, batch);
             }
 
-            batch.Matrices.Add(matrix);
-
-            if (!batch.Active)
-            {
-                batch.Active = true;
+            if (batch.Count == 0)
                 activeList.Add(batch);
-            }
+            if (batch.Count == batch.Matrices.Length)
+                Array.Resize(ref batch.Matrices, batch.Count * 2);
+            batch.Matrices[batch.Count++] = matrix;
         }
 
         internal void DrawDepth(CommandBuffer cmd, Material depthMaterial)
@@ -483,18 +459,18 @@ namespace NOVISR.Rendering
             if (depthMaterial == null)
                 return;
 
-            DrawBatches(cmd, _activeDepthBatches, depthMaterial, null);
+            DrawBatches(cmd, _activeDepthBatches, depthMaterial, null, 0);
         }
 
-        internal void Draw(CommandBuffer cmd, Material[] maskMaterials)
+        internal void Draw(CommandBuffer cmd, Material[] maskMaterials, int pass = 0)
         {
             if (maskMaterials == null)
                 return;
 
-            DrawBatches(cmd, _activeBatches, null, maskMaterials);
+            DrawBatches(cmd, _activeBatches, null, maskMaterials, pass);
         }
 
-        private void DrawBatches(CommandBuffer cmd, List<Batch> batches, Material overrideMaterial, Material[] maskMaterials)
+        private void DrawBatches(CommandBuffer cmd, List<Batch> batches, Material overrideMaterial, Material[] maskMaterials, int pass)
         {
             for (int i = 0; i < batches.Count; i++)
             {
@@ -506,21 +482,14 @@ namespace NOVISR.Rendering
                 if (material == null)
                     continue;
 
-                int count = batch.Matrices.Count;
-                if (count <= 0)
-                    continue;
-
+                int count = batch.Count;
                 if (count == 1)
                 {
-                    cmd.DrawMesh(batch.Mesh, batch.Matrices[0], material, batch.Submesh, 0);
+                    cmd.DrawMesh(batch.Mesh, batch.Matrices[0], material, batch.Submesh, pass);
                     continue;
                 }
 
-                if (batch.Buffer == null || batch.Buffer.Length < count)
-                    batch.Buffer = new Matrix4x4[Mathf.NextPowerOfTwo(count)];
-
-                batch.Matrices.CopyTo(batch.Buffer, 0);
-                EmitInstanced(cmd, batch.Mesh, batch.Submesh, material, batch.Buffer, count);
+                EmitInstanced(cmd, batch.Mesh, batch.Submesh, material, batch.Matrices, count, pass);
             }
 
             for (int i = 0; i < _directDraws.Count; i++)
@@ -533,24 +502,19 @@ namespace NOVISR.Rendering
                 if (material == null)
                     continue;
 
-                cmd.DrawRenderer(draw.Renderer, material, draw.Submesh, 0);
+                cmd.DrawRenderer(draw.Renderer, material, draw.Submesh, pass);
             }
         }
 
-        private void EmitInstanced(CommandBuffer cmd, Mesh mesh, int submesh, Material material, Matrix4x4[] buffer, int count)
+        private void EmitInstanced(CommandBuffer cmd, Mesh mesh, int submesh, Material material, Matrix4x4[] buffer, int count, int pass)
         {
-            if (count <= InstanceLimit)
-            {
-                cmd.DrawMeshInstanced(mesh, submesh, material, 0, buffer, count);
-                return;
-            }
-
-            int offset = 0;
+            int offset = Mathf.Min(InstanceLimit, count);
+            cmd.DrawMeshInstanced(mesh, submesh, material, pass, buffer, offset);
             while (offset < count)
             {
                 int chunk = Mathf.Min(InstanceLimit, count - offset);
                 Array.Copy(buffer, offset, _instanceChunk, 0, chunk);
-                cmd.DrawMeshInstanced(mesh, submesh, material, 0, _instanceChunk, chunk);
+                cmd.DrawMeshInstanced(mesh, submesh, material, pass, _instanceChunk, chunk);
                 offset += chunk;
             }
         }
