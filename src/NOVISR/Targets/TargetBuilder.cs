@@ -9,7 +9,7 @@ namespace NOVISR.Targets
     {
         /// <summary>
         /// Resolves the solid submeshes of one renderer. Returns null when the
-        /// renderer is a shadow-only/hidden proxy, has no mesh, or every submesh
+        /// renderer is shadow-only, has no drawable geometry, or every submesh
         /// was classified as non-solid (transparent, water, particle, ...).
         /// </summary>
         internal static int[] GetSolidSubmeshes(Renderer renderer, SolidClassifier classifier, List<Material> materials, out Mesh mesh)
@@ -18,7 +18,9 @@ namespace NOVISR.Targets
             if (renderer == null || classifier == null)
                 return null;
 
-            if (renderer.shadowCastingMode == ShadowCastingMode.ShadowsOnly || renderer.forceRenderingOff)
+            // forceRenderingOff can change without a registry rebuild. FrameBatcher
+            // checks it when selecting visible renderers and LODs for both passes.
+            if (renderer.shadowCastingMode == ShadowCastingMode.ShadowsOnly)
                 return null;
 
             renderer.GetSharedMaterials(materials);

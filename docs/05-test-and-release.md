@@ -39,6 +39,8 @@ Copy-Item dist\NOVISR.dll, dist\novisr.shaders $dst -Force
 | 4 | 透明特效/黑物体 | 烟雾、火焰、灯光贴图附近 | 轮廓不被遮挡；透明物不填充；无黑洞 |
 | 5 | 飞机/地面单位特写 | 10–50 m 近距，俯视 + 仰视 | 上下左右完整轮廓；单位填充 |
 
+单位登记回归可用 Unity 调试器复测。选一个可见的不透明单位部件，在 VISR 首次扫描前把它的 `Renderer.forceRenderingOff` 设为 `true`。扫描后保持任务、镜头和单位结构不变，依次切换为 `false → true → false`。用 Frame Debugger 检查该部件在 VISR 深度和遮罩两个通道中的绘制应同步出现、消失、再出现，全程无需手动刷新登记表。
+
 每个场景至少两张：**VISR 关闭 / 开启**，同一机位、同一时刻、同一天气。
 
 命名：
