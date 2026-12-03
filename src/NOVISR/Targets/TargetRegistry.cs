@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using NuclearOption.Effects;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using NOVISR.Core;
 
 namespace NOVISR.Targets
@@ -9,7 +11,13 @@ namespace NOVISR.Targets
     {
         internal Unit Unit;
         internal TargetEntry[] Entries;
-        internal int PartCount;
+        internal int Signature;
+    }
+
+    internal struct AirbaseStructure
+    {
+        internal TargetEntry Entry;
+        internal Airbase Airbase;
     }
 
     /// <summary>
@@ -20,17 +28,27 @@ namespace NOVISR.Targets
     internal sealed class TargetRegistry
     {
         internal const float UnitRefreshInterval = 0.25f;
+        private const float HiddenUnitScanInterval = 5.0f;
+        private const float PostLoadVerifyDelay = 2.5f;
 
         private readonly VisrConfig _config;
         private readonly SolidClassifier _classifier = new SolidClassifier();
 
         private readonly List<TargetEntry> _statics = new List<TargetEntry>(2048);
         private readonly List<TargetEntry> _units = new List<TargetEntry>(512);
+        private readonly HashSet<Renderer> _staticRegistered = new HashSet<Renderer>(2048);
+        private readonly HashSet<Renderer> _unitRegistered = new HashSet<Renderer>(512);
         private readonly Dictionary<Unit, UnitGroup> _unitGroups = new Dictionary<Unit, UnitGroup>(256);
         private readonly HashSet<Unit> _seenUnits = new HashSet<Unit>();
         private readonly List<Unit> _removeUnits = new List<Unit>(32);
+        private readonly List<Unit> _extraUnits = new List<Unit>(128);
+        private readonly List<Airbase> _airbases = new List<Airbase>(32);
+        private readonly List<AirbaseStructure> _airbaseStructures = new List<AirbaseStructure>(256);
         private readonly HashSet<Renderer> _rendererSet = new HashSet<Renderer>();
         private readonly List<Renderer> _rendererList = new List<Renderer>(32);
+        private readonly List<MeshRenderer> _staticCandidates = new List<MeshRenderer>(2048);
+        private readonly Dictionary<Component, float> _staticRadiusCache = new Dictionary<Component, float>(256);
+        private readonly Dictionary<LODGroup, LodGroupInfo> _lodGroupCache = new Dictionary<LODGroup, LodGroupInfo>(256);
 
         private LevelInfo _level;
         private MapSettings _map;
@@ -38,7 +56,10 @@ namespace NOVISR.Targets
         private bool _terrainMaterialResolved;
         private Faction _localFaction;
         private float _nextUnitRefresh;
+        private float _nextHiddenUnitScan;
         private float _nextTerrainRetry;
+        private float _postLoadVerifyAt = -1f;
+        private int _lastSceneRendererCount;
         private int _terrainCount;
         private int _staticCount;
 
@@ -47,8 +68,14 @@ namespace NOVISR.Targets
         internal IReadOnlyList<TargetEntry> Statics => _statics;
         internal IReadOnlyList<TargetEntry> Units => _units;
 
+        internal bool IsRegisteredRenderer(Renderer renderer)
+        {
+            return renderer != null && (_staticRegistered.Contains(renderer) || _unitRegistered.Contains(renderer));
+        }
+
         internal Vector2 MapSize { get; private set; }
         internal string MapName { get; private set; } = "<none>";
+        internal Vector3 ScanOrigin { get; private set; }
         internal int TerrainCount => _terrainCount;
         internal int StaticCount => _staticCount;
         internal int UnitCount => _units.Count;
@@ -67,15 +94,25 @@ namespace NOVISR.Targets
             if (!active)
                 return;
 
-            if (Time.unscaledTime >= _nextUnitRefresh)
+            float now = Time.unscaledTime;
+
+            if (_postLoadVerifyAt >= 0f && now >= _postLoadVerifyAt && _map != null)
             {
-                _nextUnitRefresh = Time.unscaledTime + UnitRefreshInterval;
-                RefreshUnits();
+                _postLoadVerifyAt = -1f;
+                int currentCount = CountSceneMeshRenderers();
+                if (currentCount > _lastSceneRendererCount)
+                    ScanMap(_map);
             }
 
-            if (!_terrainMaterialResolved && Time.unscaledTime >= _nextTerrainRetry)
+            if (now >= _nextUnitRefresh)
             {
-                _nextTerrainRetry = Time.unscaledTime + 1f;
+                _nextUnitRefresh = now + UnitRefreshInterval;
+                RefreshUnits(now);
+            }
+
+            if (!_terrainMaterialResolved && now >= _nextTerrainRetry)
+            {
+                _nextTerrainRetry = now + 1f;
                 if (TryResolveTerrainMaterial() && _map != null)
                 {
                     // Terrain was not classified on the first scan; rescan once.
@@ -101,6 +138,9 @@ namespace NOVISR.Targets
                 _level = level;
                 _map = null;
                 _terrainMaterialResolved = false;
+                _nextHiddenUnitScan = 0f;
+                _postLoadVerifyAt = -1f;
+                _lastSceneRendererCount = 0;
                 Water.Reset();
 
                 ClearStatics();
@@ -123,7 +163,10 @@ namespace NOVISR.Targets
             if (map != _map)
             {
                 _map = map;
+                _nextHiddenUnitScan = 0f;
                 ScanMap(map);
+                if (map != null)
+                    _postLoadVerifyAt = Time.unscaledTime + PostLoadVerifyDelay;
             }
 
             Water.Resolve(level);
@@ -137,6 +180,8 @@ namespace NOVISR.Targets
         {
             ClearStatics();
             _classifier.Clear();
+            _staticRadiusCache.Clear();
+            _lodGroupCache.Clear();
             _terrainCount = 0;
             _staticCount = 0;
 
@@ -150,18 +195,19 @@ namespace NOVISR.Targets
 
             MapName = map.name;
             MapSize = map.MapSize;
-            TryResolveTerrainMaterial();
-
-            MeshRenderer[] renderers;
             try
             {
-                renderers = map.GetComponentsInChildren<MeshRenderer>(true);
+                ScanOrigin = Datum.originPosition;
             }
-            catch (Exception e)
+            catch
             {
-                Log.Warn("Static scan failed: " + e.Message);
-                return;
+                ScanOrigin = Vector3.zero;
             }
+            TryResolveTerrainMaterial();
+            RefreshAirbases();
+
+            CollectSceneStaticRenderers(map);
+            _lastSceneRendererCount = _staticCandidates.Count;
 
             int skippedWater = 0;
             int skippedNoCollider = 0;
@@ -169,16 +215,23 @@ namespace NOVISR.Targets
             int skippedLayers = 0;
             int skippedUnits = 0;
             int skippedUnsupported = 0;
+            int airbaseProps = 0;
 
-            for (int i = 0; i < renderers.Length; i++)
+            for (int i = 0; i < _staticCandidates.Count; i++)
             {
-                MeshRenderer renderer = renderers[i];
+                MeshRenderer renderer = _staticCandidates[i];
                 if (renderer == null)
                     continue;
 
                 if (renderer.gameObject.layer == PhysicsLayers.Water)
                 {
                     skippedWater++;
+                    continue;
+                }
+
+                if (IsIgnoredSceneTransform(renderer.transform))
+                {
+                    skippedLayers++;
                     continue;
                 }
 
@@ -190,6 +243,8 @@ namespace NOVISR.Targets
 
                 bool isTerrain = IsTerrain(renderer);
                 VisrCategory category;
+                float groupRadius = 0f;
+                Airbase ownerAirbase = null;
 
                 if (isTerrain)
                 {
@@ -197,28 +252,37 @@ namespace NOVISR.Targets
                 }
                 else
                 {
-                    if (!_config.IncludeStatics.Value || renderer.gameObject.layer != PhysicsLayers.Statics)
+                    int layer = renderer.gameObject.layer;
+                    if (!_config.IncludeStatics.Value || !IsStaticLayer(layer))
                     {
                         skippedLayers++;
                         continue;
                     }
 
-                    if (renderer.GetComponentInParent<Collider>() == null)
+                    // PhysicsLayers.Statics holds static world buildings and props exclusively,
+                    // even when colliders live on a separate sibling hierarchy; only non-Statics
+                    // layers (Default / IgnoreCollisions / IgnoreRaycast) need a structure check.
+                    if (layer != PhysicsLayers.Statics && !HasStructureCollider(renderer))
                     {
                         skippedNoCollider++;
                         continue;
                     }
 
-                    if (renderer.bounds.extents.magnitude < _config.MinPropSize.Value)
+                    float selfExtent = EstimateExtentMagnitude(renderer);
+                    groupRadius = ComputeStaticGroupRadius(renderer, selfExtent);
+                    if (Mathf.Max(selfExtent, groupRadius) < _config.MinPropSize.Value)
                     {
                         skippedSmall++;
                         continue;
                     }
 
-                    category = VisrCategory.Static;
+                    ownerAirbase = ResolveStaticAirbase(renderer);
+                    category = ownerAirbase != null
+                        ? FactionResolver.ResolveAirbase(ownerAirbase, _localFaction)
+                        : VisrCategory.Terrain;
                 }
 
-                TargetEntry entry = BuildEntry(renderer, category, onlyMeshRenderer: true);
+                TargetEntry entry = BuildEntry(renderer, category, groupRadius, onlyMeshRenderer: true, isTerrainSurface: isTerrain);
                 if (entry == null)
                 {
                     skippedUnsupported++;
@@ -226,6 +290,16 @@ namespace NOVISR.Targets
                 }
 
                 _statics.Add(entry);
+                _staticRegistered.Add(renderer);
+                if (ownerAirbase != null)
+                {
+                    _airbaseStructures.Add(new AirbaseStructure
+                    {
+                        Entry = entry,
+                        Airbase = ownerAirbase,
+                    });
+                    airbaseProps++;
+                }
 
                 if (isTerrain)
                     _terrainCount++;
@@ -233,10 +307,236 @@ namespace NOVISR.Targets
                     _staticCount++;
             }
 
+            _staticCandidates.Clear();
+            _rendererSet.Clear();
+            _staticRadiusCache.Clear();
+            _lodGroupCache.Clear();
+
             Log.Always(string.Format(
-                "Static scan '{0}': {1} terrain, {2} props; skipped {3} water, {4} small, {5} no-collider, {6} layer, {7} unit-owned, {8} unsupported. seaY={9:F1}.",
-                MapName, _terrainCount, _staticCount, skippedWater, skippedSmall, skippedNoCollider,
+                "Static scan '{0}': {1} terrain, {2} props ({3} airbase); skipped {4} water, {5} small, {6} no-collider, {7} layer, {8} unit-owned, {9} unsupported. seaY={10:F1}.",
+                MapName, _terrainCount, _staticCount, airbaseProps, skippedWater, skippedSmall, skippedNoCollider,
                 skippedLayers, skippedUnits, skippedUnsupported, Datum.LocalSeaY));
+        }
+
+        private void CollectSceneStaticRenderers(MapSettings map)
+        {
+            _rendererSet.Clear();
+            _staticCandidates.Clear();
+
+            AddStaticHierarchy(map.transform);
+
+            int sceneCount = SceneManager.sceneCount;
+            for (int s = 0; s < sceneCount; s++)
+            {
+                Scene scene = SceneManager.GetSceneAt(s);
+                if (!scene.isLoaded)
+                    continue;
+
+                GameObject[] roots = scene.GetRootGameObjects();
+                for (int r = 0; r < roots.Length; r++)
+                {
+                    GameObject root = roots[r];
+                    if (root != null)
+                        AddStaticHierarchy(root.transform);
+                }
+            }
+        }
+
+        private void AddStaticHierarchy(Transform root)
+        {
+            try
+            {
+                MeshRenderer[] found = root.GetComponentsInChildren<MeshRenderer>(true);
+                for (int i = 0; i < found.Length; i++)
+                {
+                    MeshRenderer renderer = found[i];
+                    if (renderer != null && _rendererSet.Add(renderer))
+                        _staticCandidates.Add(renderer);
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Warn("Static hierarchy scan warning: " + e.Message);
+            }
+        }
+
+        private static int CountSceneMeshRenderers()
+        {
+            int count = 0;
+            int sceneCount = SceneManager.sceneCount;
+            for (int s = 0; s < sceneCount; s++)
+            {
+                Scene scene = SceneManager.GetSceneAt(s);
+                if (!scene.isLoaded)
+                    continue;
+
+                GameObject[] roots = scene.GetRootGameObjects();
+                for (int r = 0; r < roots.Length; r++)
+                {
+                    GameObject root = roots[r];
+                    if (root != null)
+                        count += root.GetComponentsInChildren<MeshRenderer>(true).Length;
+                }
+            }
+
+            return count;
+        }
+
+        private bool IsIgnoredSceneTransform(Transform t)
+        {
+            if (t == null)
+                return true;
+
+            if (t.GetComponentInParent<CloudLayer>() != null ||
+                t.GetComponentInParent<DetailRenderer>() != null ||
+                t.GetComponentInParent<CameraStateManager>() != null ||
+                t.GetComponentInParent<TerrainHeightMapBlocker>() != null)
+            {
+                return true;
+            }
+
+            if (_level != null)
+            {
+                if (IsChildOf(t, _level.starfield) ||
+                    IsChildOf(t, _level.sunObject) ||
+                    IsChildOf(t, _level.moonObject) ||
+                    IsChildOf(t, _level.ocean))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool IsChildOf(Transform candidate, GameObject root)
+        {
+            return root != null && candidate.IsChildOf(root.transform);
+        }
+
+        private static bool IsStaticLayer(int layer)
+        {
+            return layer == PhysicsLayers.Statics ||
+                   layer == PhysicsLayers.Default ||
+                   layer == PhysicsLayers.IgnoreCollisions ||
+                   layer == PhysicsLayers.IgnoreRaycast;
+        }
+
+        private static bool HasStructureCollider(MeshRenderer renderer)
+        {
+            if (renderer.GetComponentInParent<Collider>() != null ||
+                renderer.GetComponentInChildren<Collider>(true) != null)
+            {
+                return true;
+            }
+
+            Component structureRoot = FindStructureRoot(renderer);
+            if (structureRoot != null)
+                return true;
+
+            Transform parent = renderer.transform.parent;
+            return parent != null && parent.GetComponentInChildren<Collider>(true) != null;
+        }
+
+        private static Component FindStructureRoot(Renderer renderer)
+        {
+            MapBuilding mapBuilding = renderer.GetComponentInParent<MapBuilding>();
+            if (mapBuilding != null)
+                return mapBuilding;
+
+            Hangar hangar = renderer.GetComponentInParent<Hangar>();
+            if (hangar != null)
+                return hangar;
+
+            return renderer.GetComponentInParent<LODGroup>();
+        }
+
+        private float ComputeStaticGroupRadius(Renderer renderer, float selfExtent)
+        {
+            Component root = FindStructureRoot(renderer);
+            if (root == null)
+                return selfExtent;
+
+            if (_staticRadiusCache.TryGetValue(root, out float cached))
+                return cached;
+
+            float radius = ComputeGroupRadius(root.transform, selfExtent);
+            _staticRadiusCache[root] = radius;
+            return radius;
+        }
+
+        private static float EstimateExtentMagnitude(Renderer renderer)
+        {
+            if (renderer.enabled && renderer.gameObject.activeInHierarchy)
+            {
+                Vector3 liveExtents = renderer.bounds.extents;
+                if (liveExtents.sqrMagnitude > 0.0001f)
+                    return liveExtents.magnitude;
+            }
+
+            if (renderer is MeshRenderer && !renderer.isPartOfStaticBatch)
+            {
+                MeshFilter filter = renderer.GetComponent<MeshFilter>();
+                if (filter != null && filter.sharedMesh != null)
+                {
+                    Vector3 scaled = Vector3.Scale(filter.sharedMesh.bounds.extents, renderer.transform.lossyScale);
+                    return scaled.magnitude;
+                }
+            }
+            else if (renderer is SkinnedMeshRenderer skinned && skinned.sharedMesh != null)
+            {
+                Vector3 scaled = Vector3.Scale(skinned.sharedMesh.bounds.extents, renderer.transform.lossyScale);
+                return scaled.magnitude;
+            }
+
+            return renderer.bounds.extents.magnitude;
+        }
+
+        private static float ComputeGroupRadius(Transform root, float minRadius)
+        {
+            if (root == null)
+                return minRadius;
+
+            Bounds combined = default;
+            bool hasBounds = false;
+
+            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer r = renderers[i];
+                if (r == null || (!(r is MeshRenderer) && !(r is SkinnedMeshRenderer)))
+                    continue;
+
+                if (!r.enabled || !r.gameObject.activeInHierarchy)
+                    continue;
+
+                Bounds b = r.bounds;
+                if (b.extents.sqrMagnitude <= 0.0001f)
+                    continue;
+
+                if (!hasBounds)
+                {
+                    combined = b;
+                    hasBounds = true;
+                }
+                else
+                {
+                    combined.Encapsulate(b);
+                }
+            }
+
+            if (hasBounds)
+                return Mathf.Max(minRadius, combined.extents.magnitude);
+
+            float maxExtent = minRadius;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer r = renderers[i];
+                if (r != null)
+                    maxExtent = Mathf.Max(maxExtent, EstimateExtentMagnitude(r));
+            }
+
+            return maxExtent;
         }
 
         private bool TryResolveTerrainMaterial()
@@ -276,7 +576,13 @@ namespace NOVISR.Targets
             return collider != null && collider.sharedMaterial == _terrainMaterial;
         }
 
-        private TargetEntry BuildEntry(Renderer renderer, VisrCategory category, bool onlyMeshRenderer)
+        private TargetEntry BuildEntry(
+            Renderer renderer,
+            VisrCategory category,
+            float groupRadius,
+            bool onlyMeshRenderer,
+            bool isTerrainSurface = false,
+            Unit ownerUnit = null)
         {
             if (onlyMeshRenderer && !(renderer is MeshRenderer))
                 return null;
@@ -285,20 +591,239 @@ namespace NOVISR.Targets
             if (parts == null || parts.Length == 0)
                 return null;
 
+            Transform tf = renderer.transform;
+            Vector3 localCenter = Vector3.zero;
+            float boundingRadius = 0f;
+            Vector3 staticCenter = Vector3.zero;
+            bool hasStaticCenter = false;
+            bool useLiveBounds = renderer.isPartOfStaticBatch || !(renderer is MeshRenderer);
+
+            if (!useLiveBounds)
+            {
+                MeshFilter filter = renderer.GetComponent<MeshFilter>();
+                if (filter != null && filter.sharedMesh != null)
+                {
+                    Bounds meshBounds = filter.sharedMesh.bounds;
+                    localCenter = meshBounds.center;
+                    Vector3 scale = tf.lossyScale;
+                    Vector3 absScale = new Vector3(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z));
+                    boundingRadius = Vector3.Scale(meshBounds.extents, absScale).magnitude;
+
+                    if (ownerUnit == null)
+                    {
+                        hasStaticCenter = true;
+                        staticCenter = tf.TransformPoint(localCenter);
+                    }
+                }
+                else
+                {
+                    useLiveBounds = true;
+                }
+            }
+
+            if (useLiveBounds && ownerUnit == null && renderer.enabled && renderer.gameObject.activeInHierarchy)
+            {
+                Bounds b = renderer.bounds;
+                if (b.extents.sqrMagnitude > 0.0001f)
+                {
+                    hasStaticCenter = true;
+                    staticCenter = b.center;
+                    boundingRadius = b.extents.magnitude;
+                    useLiveBounds = false;
+                }
+            }
+
+            LodBinding lod = ResolveLodBinding(renderer);
             return new TargetEntry
             {
                 Renderer = renderer,
+                Transform = tf,
+                LayerBit = 1 << renderer.gameObject.layer,
                 Category = category,
                 Parts = parts,
-                InLodGroup = renderer.GetComponentInParent<LODGroup>() != null,
+                LocalCenter = localCenter,
+                BoundingRadius = boundingRadius,
+                StaticCenter = staticCenter,
+                HasStaticCenter = hasStaticCenter,
+                UseLiveBounds = useLiveBounds,
+                GroupRadius = groupRadius,
+                Lod = lod,
+                OwnerUnit = ownerUnit,
+                IsTerrainSurface = isTerrainSurface,
+            };
+        }
+
+        private LodBinding ResolveLodBinding(Renderer renderer)
+        {
+            LODGroup group = renderer.GetComponentInParent<LODGroup>();
+            if (group == null)
+                return default;
+
+            if (!_lodGroupCache.TryGetValue(group, out LodGroupInfo info))
+            {
+                info = BuildLodGroupInfo(group);
+                _lodGroupCache[group] = info;
+            }
+
+            if (info == null || info.LodRenderers == null)
+                return default;
+
+            uint mask = 0u;
+            int maxBits = Math.Min(info.LodRenderers.Length, 32);
+            for (int level = 0; level < maxBits; level++)
+            {
+                Renderer[] lodRenderers = info.LodRenderers[level];
+                if (lodRenderers == null)
+                    continue;
+
+                for (int i = 0; i < lodRenderers.Length; i++)
+                {
+                    if (lodRenderers[i] == renderer)
+                    {
+                        mask |= 1u << level;
+                        break;
+                    }
+                }
+            }
+
+            return mask != 0u
+                ? new LodBinding { Info = info, LodMask = mask }
+                : default;
+        }
+
+        private static LodGroupInfo BuildLodGroupInfo(LODGroup group)
+        {
+            LOD[] lods = group.GetLODs();
+            if (lods == null || lods.Length == 0)
+                return null;
+
+            float[] heights = new float[lods.Length];
+            Renderer[][] renderers = new Renderer[lods.Length][];
+            for (int i = 0; i < lods.Length; i++)
+            {
+                heights[i] = lods[i].screenRelativeTransitionHeight;
+                renderers[i] = lods[i].renderers;
+            }
+
+            Transform tf = group.transform;
+            Vector3 scale = tf.lossyScale;
+            float maxScale = Mathf.Max(Mathf.Abs(scale.x), Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
+
+            return new LodGroupInfo
+            {
+                Group = group,
+                Transform = tf,
+                LocalReferencePoint = group.localReferencePoint,
+                BaseSize = group.size * maxScale,
+                TransitionHeights = heights,
+                LodRenderers = renderers,
             };
         }
 
         private void ClearStatics()
         {
             _statics.Clear();
+            _staticRegistered.Clear();
+            _airbaseStructures.Clear();
             _terrainCount = 0;
             _staticCount = 0;
+        }
+
+        private void RefreshAirbases()
+        {
+            _airbases.Clear();
+            try
+            {
+                Airbase[] found = UnityEngine.Object.FindObjectsOfType<Airbase>(true);
+                for (int i = 0; i < found.Length; i++)
+                {
+                    if (found[i] != null)
+                        _airbases.Add(found[i]);
+                }
+            }
+            catch
+            {
+                // Scene may be unloading.
+            }
+        }
+
+        private Airbase ResolveStaticAirbase(MeshRenderer renderer)
+        {
+            Hangar hangar = renderer.GetComponentInParent<Hangar>();
+            if (hangar != null && hangar.parentAirbase != null)
+                return hangar.parentAirbase;
+
+            Airbase direct = renderer.GetComponentInParent<Airbase>();
+            bool isFacilityComponent =
+                hangar != null ||
+                renderer.GetComponentInParent<UnitStorage>() != null ||
+                renderer.GetComponentInParent<WarheadStorage>() != null ||
+                renderer.GetComponentInParent<Factory>() != null;
+
+            if (direct != null)
+            {
+                if (isFacilityComponent || !IsFlatPavement(renderer))
+                    return direct;
+                return null;
+            }
+
+            // Do not pull standalone city/terrain MapBuildings inside an airbase's radius
+            // into the airbase category; only detached facility components use proximity.
+            if (!isFacilityComponent)
+                return null;
+
+            Vector3 pos = renderer.transform.position;
+            Airbase closest = null;
+            float bestDistSq = float.MaxValue;
+            for (int i = 0; i < _airbases.Count; i++)
+            {
+                Airbase airbase = _airbases[i];
+                if (airbase == null)
+                    continue;
+
+                float radius = airbase.GetRadius();
+                if (radius <= 0f)
+                    continue;
+
+                Vector3 center = airbase.center != null ? airbase.center.position : airbase.transform.position;
+                float distSq = (pos - center).sqrMagnitude;
+                if (distSq <= radius * radius && distSq < bestDistSq)
+                {
+                    bestDistSq = distSq;
+                    closest = airbase;
+                }
+            }
+
+            return closest;
+        }
+
+        private static bool IsFlatPavement(MeshRenderer renderer)
+        {
+            Vector3 size = EstimateBoundsSize(renderer);
+            if (size.sqrMagnitude <= 0.0001f)
+                return false;
+
+            float horiz = Mathf.Max(size.x, size.z);
+            return size.y < 0.75f || (size.y < 1.8f && horiz > 10f);
+        }
+
+        private static Vector3 EstimateBoundsSize(Renderer renderer)
+        {
+            if (renderer.enabled && renderer.gameObject.activeInHierarchy)
+            {
+                Vector3 liveSize = renderer.bounds.size;
+                if (liveSize.sqrMagnitude > 0.0001f)
+                    return liveSize;
+            }
+
+            if (renderer is MeshRenderer && !renderer.isPartOfStaticBatch)
+            {
+                MeshFilter filter = renderer.GetComponent<MeshFilter>();
+                if (filter != null && filter.sharedMesh != null)
+                    return Vector3.Scale(filter.sharedMesh.bounds.size, renderer.transform.lossyScale);
+            }
+
+            return renderer.bounds.size;
         }
 
         // ------------------------------------------------------------------
@@ -308,14 +833,30 @@ namespace NOVISR.Targets
         internal void RefreshNow()
         {
             _nextUnitRefresh = 0f;
+            _nextHiddenUnitScan = 0f;
             ResolveScene();
-            RefreshUnits();
+            RefreshUnits(Time.unscaledTime);
         }
 
-        private void RefreshUnits()
+        private void RefreshUnits(float now)
         {
             _localFaction = FactionResolver.GetLocalFaction();
             _seenUnits.Clear();
+            _lodGroupCache.Clear();
+
+            if (now >= _nextHiddenUnitScan)
+            {
+                _nextHiddenUnitScan = now + HiddenUnitScanInterval;
+                RefreshAirbases();
+                RefreshExtraUnits();
+            }
+
+            for (int i = 0; i < _airbaseStructures.Count; i++)
+            {
+                AirbaseStructure structure = _airbaseStructures[i];
+                if (structure.Entry != null && structure.Airbase != null)
+                    structure.Entry.Category = FactionResolver.ResolveAirbase(structure.Airbase, _localFaction);
+            }
 
             List<Unit> allUnits;
             try
@@ -327,36 +868,9 @@ namespace NOVISR.Targets
                 allUnits = null;
             }
 
-            if (allUnits != null)
-            {
-                for (int i = 0; i < allUnits.Count; i++)
-                {
-                    Unit unit = allUnits[i];
-                    if (!IsValidUnit(unit))
-                        continue;
-                    if (!TryResolveCategory(unit, out VisrCategory category))
-                        continue;
-
-                    _seenUnits.Add(unit);
-
-                    if (_unitGroups.TryGetValue(unit, out UnitGroup group))
-                    {
-                        SetCategory(group, category);
-
-                        int partCount = SafePartCount(unit);
-                        if (group.PartCount != partCount)
-                        {
-                            group.PartCount = partCount;
-                            RebuildUnit(unit, group, category);
-                        }
-                    }
-                    else
-                    {
-                        group = BuildUnitGroup(unit, category);
-                        _unitGroups.Add(unit, group);
-                    }
-                }
-            }
+            ProcessUnitList(allUnits);
+            ProcessUnitList(_extraUnits);
+            _lodGroupCache.Clear();
 
             _removeUnits.Clear();
             foreach (KeyValuePair<Unit, UnitGroup> pair in _unitGroups)
@@ -369,13 +883,17 @@ namespace NOVISR.Targets
                 _unitGroups.Remove(_removeUnits[i]);
 
             _units.Clear();
+            _unitRegistered.Clear();
             foreach (UnitGroup group in _unitGroups.Values)
             {
                 for (int i = 0; i < group.Entries.Length; i++)
                 {
                     TargetEntry entry = group.Entries[i];
                     if (entry.Renderer != null)
+                    {
                         _units.Add(entry);
+                        _unitRegistered.Add(entry.Renderer);
+                    }
                 }
             }
 
@@ -383,6 +901,67 @@ namespace NOVISR.Targets
             {
                 Log.Info(string.Format("Units refreshed: {0} groups, {1} renderer entries, local faction '{2}'.",
                     _unitGroups.Count, _units.Count, _localFaction != null ? _localFaction.factionName : "none"));
+            }
+        }
+
+        private void ProcessUnitList(List<Unit> list)
+        {
+            if (list == null)
+                return;
+
+            for (int i = 0; i < list.Count; i++)
+            {
+                Unit unit = list[i];
+                if (!IsValidUnit(unit))
+                    continue;
+                if (!_seenUnits.Add(unit))
+                    continue;
+                if (!TryResolveCategory(unit, out VisrCategory category))
+                    continue;
+
+                if (_unitGroups.TryGetValue(unit, out UnitGroup group))
+                {
+                    SetCategory(group, category);
+
+                    int signature = ComputeUnitSignature(unit);
+                    if (group.Signature != signature)
+                    {
+                        group.Signature = signature;
+                        RebuildUnit(unit, group, category);
+                    }
+                }
+                else
+                {
+                    group = BuildUnitGroup(unit, category);
+                    _unitGroups.Add(unit, group);
+                }
+            }
+        }
+
+        private void RefreshExtraUnits()
+        {
+            _extraUnits.Clear();
+
+            try
+            {
+                // Buildings with hideOnMap=true and Scenery structures never enter UnitRegistry.allUnits.
+                Building[] buildings = UnityEngine.Object.FindObjectsOfType<Building>(true);
+                for (int i = 0; i < buildings.Length; i++)
+                {
+                    if (buildings[i] != null)
+                        _extraUnits.Add(buildings[i]);
+                }
+
+                Scenery[] scenery = UnityEngine.Object.FindObjectsOfType<Scenery>(true);
+                for (int i = 0; i < scenery.Length; i++)
+                {
+                    if (scenery[i] != null)
+                        _extraUnits.Add(scenery[i]);
+                }
+            }
+            catch
+            {
+                // Scene may be unloading.
             }
         }
 
@@ -394,7 +973,7 @@ namespace NOVISR.Targets
             if (!unit.gameObject.activeInHierarchy)
                 return false;
 
-            if (unit is Scenery || unit is Container || unit is Observer || unit is PilotDismounted)
+            if (unit is Container || unit is Observer || unit is PilotDismounted)
                 return false;
 
             return true;
@@ -402,46 +981,22 @@ namespace NOVISR.Targets
 
         private bool TryResolveCategory(Unit unit, out VisrCategory category)
         {
-            Faction local = _localFaction;
-
-            if (unit is Building)
+            if (unit is Missile && !_config.IncludeMissiles.Value)
             {
-                category = FactionResolver.Resolve(unit, local,
-                    VisrCategory.BuildingFriendly, VisrCategory.BuildingEnemy, VisrCategory.BuildingNeutral);
+                category = VisrCategory.None;
+                return false;
+            }
+
+            if (unit is Scenery)
+            {
+                category = VisrCategory.Terrain;
                 return true;
             }
 
-            if (unit is Aircraft)
+            if (unit is Building || unit is Aircraft ||
+                unit is Missile || unit is Ship || unit is GroundVehicle)
             {
-                category = FactionResolver.Resolve(unit, local,
-                    VisrCategory.AirFriendly, VisrCategory.AirEnemy, VisrCategory.UnitNeutral);
-                return true;
-            }
-
-            if (unit is Missile)
-            {
-                if (!_config.IncludeMissiles.Value)
-                {
-                    category = VisrCategory.None;
-                    return false;
-                }
-
-                category = FactionResolver.Resolve(unit, local,
-                    VisrCategory.AirFriendly, VisrCategory.AirEnemy, VisrCategory.UnitNeutral);
-                return true;
-            }
-
-            if (unit is Ship)
-            {
-                category = FactionResolver.Resolve(unit, local,
-                    VisrCategory.SeaFriendly, VisrCategory.SeaEnemy, VisrCategory.UnitNeutral);
-                return true;
-            }
-
-            if (unit is GroundVehicle)
-            {
-                category = FactionResolver.Resolve(unit, local,
-                    VisrCategory.GroundFriendly, VisrCategory.GroundEnemy, VisrCategory.UnitNeutral);
+                category = FactionResolver.Resolve(unit, _localFaction, _airbases);
                 return true;
             }
 
@@ -454,7 +1009,8 @@ namespace NOVISR.Targets
             _rendererSet.Clear();
             _rendererList.Clear();
 
-            CollectRenderers(unit.transform, _rendererList);
+            CollectRenderers(unit.transform, unit, _rendererList);
+
             List<UnitPart> parts = unit.partLookup;
             if (parts != null)
             {
@@ -462,32 +1018,103 @@ namespace NOVISR.Targets
                 {
                     UnitPart part = parts[i];
                     if (part != null)
-                        CollectRenderers(part.transform, _rendererList);
+                        CollectRenderers(part.transform, unit, _rendererList);
                 }
+            }
+
+            List<WeaponStation> stations = unit.weaponStations;
+            if (stations != null)
+            {
+                for (int i = 0; i < stations.Count; i++)
+                {
+                    WeaponStation station = stations[i];
+                    if (station == null)
+                        continue;
+
+                    List<Weapon> weapons = station.Weapons;
+                    if (weapons != null)
+                    {
+                        for (int w = 0; w < weapons.Count; w++)
+                        {
+                            Weapon weapon = weapons[w];
+                            if (weapon != null && (weapon.attachedUnit == null || weapon.attachedUnit == unit))
+                                CollectRenderers(weapon.transform, unit, _rendererList);
+                        }
+                    }
+
+                    List<Turret> turrets = station.Turrets;
+                    if (turrets != null)
+                    {
+                        for (int t = 0; t < turrets.Count; t++)
+                        {
+                            Turret turret = turrets[t];
+                            if (turret != null)
+                                CollectRenderers(turret.transform, unit, _rendererList);
+                        }
+                    }
+                }
+            }
+
+            if (unit.radar != null)
+                CollectRenderers(unit.radar.transform, unit, _rendererList);
+
+            if (unit is Aircraft aircraft && aircraft.weaponManager != null)
+            {
+                HardpointSet[] sets = aircraft.weaponManager.hardpointSets;
+                if (sets != null)
+                {
+                    for (int s = 0; s < sets.Length; s++)
+                    {
+                        HardpointSet set = sets[s];
+                        if (set == null || set.hardpoints == null)
+                            continue;
+
+                        for (int h = 0; h < set.hardpoints.Count; h++)
+                        {
+                            Hardpoint hardpoint = set.hardpoints[h];
+                            if (hardpoint == null)
+                                continue;
+
+                            if (hardpoint.transform != null)
+                                CollectRenderers(hardpoint.transform, unit, _rendererList);
+
+                            AddSingleRenderer(hardpoint.Pylon, unit, _rendererList);
+                            AddSingleRenderer(hardpoint.Plug, unit, _rendererList);
+                        }
+                    }
+                }
+            }
+
+            float groupRadius = ComputeUnitGroupRadius(unit, _rendererList);
+            if (unit is Scenery && groupRadius < _config.MinPropSize.Value)
+            {
+                return new UnitGroup
+                {
+                    Unit = unit,
+                    Entries = Array.Empty<TargetEntry>(),
+                    Signature = ComputeUnitSignature(unit),
+                };
             }
 
             List<TargetEntry> entries = new List<TargetEntry>(_rendererList.Count);
             for (int i = 0; i < _rendererList.Count; i++)
             {
-                Renderer renderer = _rendererList[i];
-                SolidPart[] solidParts = TargetBuilder.BuildParts(renderer, _classifier);
-                if (solidParts == null || solidParts.Length == 0)
-                    continue;
-
-                entries.Add(new TargetEntry
-                {
-                    Renderer = renderer,
-                    Category = category,
-                    Parts = solidParts,
-                    InLodGroup = renderer.GetComponentInParent<LODGroup>() != null,
-                });
+                TargetEntry entry = BuildEntry(
+                    _rendererList[i],
+                    category,
+                    groupRadius,
+                    onlyMeshRenderer: false,
+                    isTerrainSurface: false,
+                    ownerUnit: unit);
+                if (entry != null)
+                    entries.Add(entry);
             }
 
             return new UnitGroup
             {
                 Unit = unit,
                 Entries = entries.ToArray(),
-                PartCount = SafePartCount(unit),
+                Signature = ComputeUnitSignature(unit),
             };
         }
 
@@ -495,40 +1122,181 @@ namespace NOVISR.Targets
         {
             UnitGroup rebuilt = BuildUnitGroup(unit, category);
             group.Entries = rebuilt.Entries;
-            group.PartCount = rebuilt.PartCount;
+            group.Signature = rebuilt.Signature;
         }
 
-        private void CollectRenderers(Transform root, List<Renderer> output)
+        private void CollectRenderers(Transform root, Unit owner, List<Renderer> output)
         {
+            if (root == null)
+                return;
+
             Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
             for (int i = 0; i < renderers.Length; i++)
-            {
-                Renderer renderer = renderers[i];
-                if (renderer == null)
-                    continue;
-
-                if (!(renderer is MeshRenderer) && !(renderer is SkinnedMeshRenderer))
-                    continue;
-
-                if (renderer.sharedMaterials.Length == 0)
-                    continue;
-
-                if (!_rendererSet.Add(renderer))
-                    continue;
-
-                output.Add(renderer);
-            }
+                AddSingleRenderer(renderers[i], owner, output);
         }
 
-        private static int SafePartCount(Unit unit)
+        private void AddSingleRenderer(Renderer renderer, Unit owner, List<Renderer> output)
         {
-            try
+            if (renderer == null)
+                return;
+
+            if (!(renderer is MeshRenderer) && !(renderer is SkinnedMeshRenderer))
+                return;
+
+            if (IsNonWorldUnitLayer(renderer.gameObject.layer))
+                return;
+
+            Unit parentUnit = renderer.GetComponentInParent<Unit>();
+            if (parentUnit != null && parentUnit != owner)
+                return;
+
+            if (renderer.sharedMaterials.Length == 0)
+                return;
+
+            if (!_rendererSet.Add(renderer))
+                return;
+
+            output.Add(renderer);
+        }
+
+        private static bool IsNonWorldUnitLayer(int layer)
+        {
+            return layer == PhysicsLayers.Cockpit ||
+                   layer == PhysicsLayers.Water ||
+                   layer == PhysicsLayers.UI ||
+                   layer == PhysicsLayers.PP ||
+                   layer == PhysicsLayers.TargetCamPP ||
+                   layer == PhysicsLayers.HUD ||
+                   layer == PhysicsLayers.Effects ||
+                   layer == PhysicsLayers.Sun ||
+                   layer == PhysicsLayers.ExclusionZones ||
+                   layer == PhysicsLayers.PreviewRender ||
+                   layer == PhysicsLayers.EditorSelectOnly ||
+                   layer == PhysicsLayers.GrassBlockerProxy;
+        }
+
+        private static float ComputeUnitGroupRadius(Unit unit, List<Renderer> renderers)
+        {
+            float maxExtent = unit != null && unit.maxRadius > 0f ? unit.maxRadius : 0f;
+            for (int i = 0; i < renderers.Count; i++)
             {
-                return unit.partLookup != null ? unit.partLookup.Count : 0;
+                Renderer r = renderers[i];
+                if (r != null)
+                    maxExtent = Mathf.Max(maxExtent, EstimateExtentMagnitude(r));
             }
-            catch
-            {
+
+            return maxExtent;
+        }
+
+        private static int ComputeUnitSignature(Unit unit)
+        {
+            if (unit is Scenery || unit is Building)
                 return 0;
+
+            unchecked
+            {
+                int hash = 17;
+                try
+                {
+                    List<UnitPart> parts = unit.partLookup;
+                    if (parts != null)
+                    {
+                        hash = (hash * 397) ^ parts.Count;
+                        for (int i = 0; i < parts.Count; i++)
+                        {
+                            UnitPart part = parts[i];
+                            if (part == null)
+                            {
+                                hash = (hash * 397) ^ 1;
+                                continue;
+                            }
+
+                            hash = (hash * 397) ^ part.GetInstanceID();
+                            hash = (hash * 397) ^ (part.IsDetached() ? 2 : 1);
+                            hash = (hash * 397) ^ (part.gameObject.activeInHierarchy ? 7 : 3);
+                        }
+                    }
+
+                    List<WeaponStation> stations = unit.weaponStations;
+                    if (stations != null)
+                    {
+                        hash = (hash * 397) ^ stations.Count;
+                        for (int i = 0; i < stations.Count; i++)
+                        {
+                            WeaponStation station = stations[i];
+                            if (station == null)
+                                continue;
+
+                            if (station.Weapons != null)
+                            {
+                                hash = (hash * 397) ^ station.Weapons.Count;
+                                for (int w = 0; w < station.Weapons.Count; w++)
+                                {
+                                    Weapon weapon = station.Weapons[w];
+                                    hash = (hash * 397) ^ (weapon != null ? weapon.GetInstanceID() : 0);
+                                }
+                            }
+
+                            if (station.Turrets != null)
+                            {
+                                hash = (hash * 397) ^ station.Turrets.Count;
+                                for (int t = 0; t < station.Turrets.Count; t++)
+                                {
+                                    Turret turret = station.Turrets[t];
+                                    hash = (hash * 397) ^ (turret != null ? turret.GetInstanceID() : 0);
+                                }
+                            }
+                        }
+                    }
+
+                    if (unit is Aircraft aircraft && aircraft.weaponManager != null)
+                    {
+                        HardpointSet[] sets = aircraft.weaponManager.hardpointSets;
+                        if (sets != null)
+                        {
+                            hash = (hash * 397) ^ sets.Length;
+                            for (int s = 0; s < sets.Length; s++)
+                            {
+                                HardpointSet set = sets[s];
+                                if (set == null || set.hardpoints == null)
+                                    continue;
+
+                                for (int h = 0; h < set.hardpoints.Count; h++)
+                                {
+                                    Hardpoint hardpoint = set.hardpoints[h];
+                                    if (hardpoint == null)
+                                        continue;
+
+                                    if (hardpoint.transform != null)
+                                    {
+                                        int childCount = hardpoint.transform.childCount;
+                                        hash = (hash * 397) ^ childCount;
+                                        for (int c = 0; c < childCount; c++)
+                                        {
+                                            Transform child = hardpoint.transform.GetChild(c);
+                                            if (child != null)
+                                            {
+                                                hash = (hash * 397) ^ child.GetInstanceID();
+                                                hash = (hash * 397) ^ (child.gameObject.activeSelf ? 11 : 13);
+                                            }
+                                        }
+                                    }
+
+                                    if (hardpoint.Pylon != null)
+                                        hash = (hash * 397) ^ (hardpoint.Pylon.enabled ? 3 : 1);
+                                    if (hardpoint.Plug != null)
+                                        hash = (hash * 397) ^ (hardpoint.Plug.enabled ? 5 : 2);
+                                }
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    // Unit or subcomponents may be partially torn down.
+                }
+
+                return hash;
             }
         }
 
@@ -542,8 +1310,11 @@ namespace NOVISR.Targets
         {
             _unitGroups.Clear();
             _units.Clear();
+            _unitRegistered.Clear();
+            _extraUnits.Clear();
             _rendererSet.Clear();
             _rendererList.Clear();
+            _lodGroupCache.Clear();
         }
 
         internal void Dispose()

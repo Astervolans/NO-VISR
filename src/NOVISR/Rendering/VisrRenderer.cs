@@ -41,10 +41,12 @@ namespace NOVISR.Rendering
         private Material _compositeMaterial;
         private Material[] _maskMaterials;
         private Mesh _fullscreenQuad;
+        private Mesh _fullscreenQuadFlipped;
         private VisrMaskPass _maskPass;
         private VisrCompositePass _compositePass;
         private bool _registered;
         private bool _ready;
+        private bool _maskYFlipped;
         private bool _loggedNoTargets;
         private bool _loggedFirstFrame;
         private string _lastMapName;
@@ -100,7 +102,8 @@ namespace NOVISR.Rendering
             }
 
             _compositeMaterial = NewMaterial(_bundle.CompositeShader, "NOVISR Composite");
-            _fullscreenQuad = CreateFullscreenQuad();
+            _fullscreenQuad = CreateFullscreenQuad(flipV: false);
+            _fullscreenQuadFlipped = CreateFullscreenQuad(flipV: true);
 
             _maskPass = new VisrMaskPass(this);
             _compositePass = new VisrCompositePass(this);
@@ -118,11 +121,11 @@ namespace NOVISR.Rendering
             };
         }
 
-        private static Mesh CreateFullscreenQuad()
+        private static Mesh CreateFullscreenQuad(bool flipV)
         {
             Mesh mesh = new Mesh
             {
-                name = "NOVISR Fullscreen Quad",
+                name = flipV ? "NOVISR Fullscreen Quad Flipped" : "NOVISR Fullscreen Quad",
                 hideFlags = HideFlags.DontSave,
             };
             mesh.vertices = new[]
@@ -132,12 +135,14 @@ namespace NOVISR.Rendering
                 new Vector3(1f, 1f, 0f),
                 new Vector3(-1f, 1f, 0f),
             };
+            float bottomV = flipV ? 1f : 0f;
+            float topV = flipV ? 0f : 1f;
             mesh.uv = new[]
             {
-                new Vector2(0f, 0f),
-                new Vector2(1f, 0f),
-                new Vector2(1f, 1f),
-                new Vector2(0f, 1f),
+                new Vector2(0f, bottomV),
+                new Vector2(1f, bottomV),
+                new Vector2(1f, topV),
+                new Vector2(0f, topV),
             };
             mesh.triangles = new[] { 0, 1, 2, 0, 2, 3 };
             mesh.RecalculateBounds();
@@ -209,6 +214,22 @@ namespace NOVISR.Rendering
             return main != null && main == camera;
         }
 
+        private static Unit GetCockpitHiddenUnit()
+        {
+            try
+            {
+                if (CameraStateManager.cameraMode != CameraMode.cockpit)
+                    return null;
+
+                CameraStateManager manager = SceneSingleton<CameraStateManager>.i;
+                return manager != null ? manager.followingUnit : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         private bool ShouldRender()
         {
             return _ready && _state.Active && _config.Enabled.Value && _registry.HasAnyTargets;
@@ -234,7 +255,6 @@ namespace NOVISR.Rendering
                 if (!_targets.Ensure(descriptor.width, descriptor.height))
                     return;
 
-                _registry.Tick(true, camera);
                 if (_lastMapName != _registry.MapName)
                 {
                     _lastMapName = _registry.MapName;
@@ -242,13 +262,13 @@ namespace NOVISR.Rendering
                 }
 
                 _palette.Refresh(_config);
-                _batcher.Build(_registry, camera, _config);
-
-                RenderDepthPrepass(context, camera, renderingData.cullResults);
+                _batcher.Build(_registry, camera, GetCockpitHiddenUnit(), _config);
+                _maskYFlipped = renderingData.cameraData.IsCameraProjectionMatrixFlipped();
 
                 CommandBuffer cmd = CommandBufferPool.Get("NOVISR Mask");
                 try
                 {
+                    RenderDepthPrepass(cmd);
                     RenderMask(cmd, camera, renderer);
                     context.ExecuteCommandBuffer(cmd);
                 }
@@ -261,7 +281,7 @@ namespace NOVISR.Rendering
                 {
                     _loggedFirstFrame = true;
                     Log.Always(string.Format(
-                        "VISR first mask: visible={0}, parts={1}, batches={2}, skinned={3}, rt={4}x{5}, map='{6}'.",
+                        "VISR first mask: visible={0}, parts={1}, batches={2}, direct={3}, rt={4}x{5}, map='{6}'.",
                         _batcher.VisibleCount, _batcher.DrawnPartCount, _batcher.ActiveBatchCount,
                         _batcher.SkinnedCount, _targets.Width, _targets.Height, _registry.MapName));
                 }
@@ -269,7 +289,7 @@ namespace NOVISR.Rendering
                 if (_config.VerboseLogging.Value && Time.frameCount % 120 == 0)
                 {
                     Log.Info(string.Format(
-                        "VISR frame: visible={0}, parts={1}, batches={2}, skinned={3}, rt={4}x{5}, map='{6}'.",
+                        "VISR frame: visible={0}, parts={1}, batches={2}, direct={3}, rt={4}x{5}, map='{6}'.",
                         _batcher.VisibleCount, _batcher.DrawnPartCount, _batcher.ActiveBatchCount,
                         _batcher.SkinnedCount, _targets.Width, _targets.Height, _registry.MapName));
                 }
@@ -283,44 +303,14 @@ namespace NOVISR.Rendering
             }
         }
 
-        private void RenderDepthPrepass(ScriptableRenderContext context, Camera camera, CullingResults cullResults)
+        private void RenderDepthPrepass(CommandBuffer cmd)
         {
-            CommandBuffer clear = CommandBufferPool.Get("NOVISR Depth Clear");
-            try
-            {
-                clear.SetRenderTarget(_targets.Depth.colorBuffer, _targets.Depth.depthBuffer);
-                clear.ClearRenderTarget(true, true, new Color(FarSentinel, 0f, 0f, 1f));
-                context.ExecuteCommandBuffer(clear);
-            }
-            finally
-            {
-                CommandBufferPool.Release(clear);
-            }
-
-            var sorting = new SortingSettings(camera)
-            {
-                criteria = SortingCriteria.CommonOpaque,
-            };
-
-            var drawing = new DrawingSettings(new ShaderTagId("UniversalForward"), sorting)
-            {
-                overrideMaterial = _depthMaterial,
-                overrideMaterialPassIndex = 0,
-                enableDynamicBatching = false,
-                enableInstancing = true,
-                perObjectData = PerObjectData.None,
-            };
-            drawing.SetShaderPassName(1, new ShaderTagId("UniversalForwardOnly"));
-            drawing.SetShaderPassName(2, new ShaderTagId("SRPDefaultUnlit"));
-            drawing.SetShaderPassName(3, new ShaderTagId("LightweightForward"));
-            drawing.SetShaderPassName(4, new ShaderTagId("UniversalGBuffer"));
-
-            // Geometry..(Transparent-1) deliberately excludes the Background queue
-            // (sky domes / starfields / sun sprites). Those would otherwise write
-            // prepass depth over the whole sky and break sky detection.
-            var queueRange = new RenderQueueRange((int)RenderQueue.Geometry, (int)RenderQueue.Transparent - 1);
-            var filtering = new FilteringSettings(queueRange, camera.cullingMask);
-            context.DrawRenderers(cullResults, ref drawing, ref filtering);
+            // Render the depth prepass strictly from the classified solid batcher so
+            // Depth and Mask contain identical geometry and non-solid transparent,
+            // particle, cloud, or proxy materials never enter VISR depth.
+            cmd.SetRenderTarget(_targets.Depth.colorBuffer, _targets.Depth.depthBuffer);
+            cmd.ClearRenderTarget(true, true, new Color(FarSentinel, 0f, 0f, 1f));
+            _batcher.DrawDepth(cmd, _depthMaterial);
         }
 
         private void RenderMask(CommandBuffer cmd, Camera camera, ScriptableRenderer renderer)
@@ -330,15 +320,20 @@ namespace NOVISR.Rendering
 
             _batcher.Draw(cmd, _maskMaterials);
 
-            DrawWater(cmd, camera);
+            DrawWater(cmd, camera, _maskMaterials[(int)VisrCategory.Water]);
+
+            // Write water-surface linear depth after the solid mask pass so coastlines
+            // can distinguish true shorelines (terrain touching water) from ridges
+            // silhouetted against distant ocean without risking water/seabed Z-fighting.
+            cmd.SetRenderTarget(_targets.Depth.colorBuffer, _targets.Depth.depthBuffer);
+            DrawWater(cmd, camera, _depthMaterial);
 
             RestoreCameraTarget(cmd, renderer);
         }
 
-        private void DrawWater(CommandBuffer cmd, Camera camera)
+        private void DrawWater(CommandBuffer cmd, Camera camera, Material material)
         {
-            Material waterMaterial = _maskMaterials[(int)VisrCategory.Water];
-            if (waterMaterial == null)
+            if (material == null)
                 return;
 
             if (!_registry.Water.TryGetDraw(camera, _registry.MapSize, out Mesh mesh, out Matrix4x4 matrix))
@@ -349,7 +344,7 @@ namespace NOVISR.Rendering
 
             int submeshCount = mesh.subMeshCount;
             for (int i = 0; i < submeshCount; i++)
-                cmd.DrawMesh(mesh, matrix, waterMaterial, i, 0);
+                cmd.DrawMesh(mesh, matrix, material, i, 0);
         }
 
         private static void RestoreCameraTarget(CommandBuffer cmd, ScriptableRenderer renderer)
@@ -407,13 +402,16 @@ namespace NOVISR.Rendering
                 try
                 {
                     RTHandle color = renderer.cameraColorTargetHandle;
-                    RTHandle depth = renderer.cameraDepthTargetHandle;
-                    if (depth != null)
-                        cmd.SetRenderTarget(color, depth);
-                    else
-                        cmd.SetRenderTarget(color);
+                    cmd.SetRenderTarget(color);
 
-                    cmd.DrawMesh(_fullscreenQuad, Matrix4x4.identity, _compositeMaterial, 0, 0);
+                    // Match the mask's projection Y-flip against the composite destination:
+                    // on UV-top-down APIs (D3D11), V must flip whenever both passes share
+                    // the same Y-flip state (e.g., offscreen RT -> offscreen RT).
+                    bool compositeYFlipped = renderingData.cameraData.IsCameraProjectionMatrixFlipped();
+                    bool flipV = SystemInfo.graphicsUVStartsAtTop && (_maskYFlipped == compositeYFlipped);
+                    Mesh quad = flipV ? _fullscreenQuadFlipped : _fullscreenQuad;
+
+                    cmd.DrawMesh(quad, Matrix4x4.identity, _compositeMaterial, 0, 0);
                     context.ExecuteCommandBuffer(cmd);
                 }
                 finally
@@ -433,51 +431,44 @@ namespace NOVISR.Rendering
             Color[] outline = _palette.Outline;
             Color[] fill = _palette.Fill;
             float[] fillStrength = _palette.FillStrength;
+            float[] width = _palette.Width;
+            float[] intensity = _palette.Intensity;
 
             material.SetTexture(ShaderIds.VisrMask, _targets.Mask);
             material.SetTexture(ShaderIds.VisrDepth, _targets.Depth);
             material.SetFloat(ShaderIds.SkyDepth, SkyDepthThreshold);
-            material.SetFloat(ShaderIds.Width, Mathf.Max(0.5f, _config.Width.Value));
-            material.SetFloat(ShaderIds.Intensity, Mathf.Max(0f, _config.Intensity.Value));
 
             material.SetColor(ShaderIds.TerrainOutline, outline[(int)VisrCategory.Terrain]);
             material.SetColor(ShaderIds.TerrainFill, fill[(int)VisrCategory.Terrain]);
             material.SetFloat(ShaderIds.TerrainFillStrength, fillStrength[(int)VisrCategory.Terrain]);
+            material.SetFloat(ShaderIds.TerrainWidth, width[(int)VisrCategory.Terrain]);
+            material.SetFloat(ShaderIds.TerrainIntensity, intensity[(int)VisrCategory.Terrain]);
+            material.SetFloat(ShaderIds.TerrainRidgeEnabled, _config.TerrainRidgeOutlines.Value ? 1f : 0f);
+            material.SetFloat(ShaderIds.TerrainRidgeSensitivity, Mathf.Max(0.002f, _config.TerrainRidgeSensitivity.Value));
+            material.SetFloat(ShaderIds.TerrainRidgeIntensity, Mathf.Max(0f, _config.TerrainRidgeIntensity.Value));
 
-            material.SetColor(ShaderIds.StaticOutline, outline[(int)VisrCategory.Static]);
-            material.SetColor(ShaderIds.StaticFill, fill[(int)VisrCategory.Static]);
-            material.SetFloat(ShaderIds.StaticFillStrength, fillStrength[(int)VisrCategory.Static]);
+            material.SetColor(ShaderIds.FriendlyOutline, outline[(int)VisrCategory.Friendly]);
+            material.SetColor(ShaderIds.FriendlyFill, fill[(int)VisrCategory.Friendly]);
+            material.SetFloat(ShaderIds.FriendlyFillStrength, fillStrength[(int)VisrCategory.Friendly]);
+            material.SetFloat(ShaderIds.FriendlyWidth, width[(int)VisrCategory.Friendly]);
+            material.SetFloat(ShaderIds.FriendlyIntensity, intensity[(int)VisrCategory.Friendly]);
 
-            material.SetColor(ShaderIds.BuildingFriendlyOutline, outline[(int)VisrCategory.BuildingFriendly]);
-            material.SetColor(ShaderIds.BuildingFriendlyFill, fill[(int)VisrCategory.BuildingFriendly]);
-            material.SetColor(ShaderIds.BuildingEnemyOutline, outline[(int)VisrCategory.BuildingEnemy]);
-            material.SetColor(ShaderIds.BuildingEnemyFill, fill[(int)VisrCategory.BuildingEnemy]);
-            material.SetColor(ShaderIds.BuildingNeutralOutline, outline[(int)VisrCategory.BuildingNeutral]);
-            material.SetColor(ShaderIds.BuildingNeutralFill, fill[(int)VisrCategory.BuildingNeutral]);
-            material.SetFloat(ShaderIds.BuildingFillStrength, fillStrength[(int)VisrCategory.BuildingFriendly]);
+            material.SetColor(ShaderIds.EnemyOutline, outline[(int)VisrCategory.Enemy]);
+            material.SetColor(ShaderIds.EnemyFill, fill[(int)VisrCategory.Enemy]);
+            material.SetFloat(ShaderIds.EnemyFillStrength, fillStrength[(int)VisrCategory.Enemy]);
+            material.SetFloat(ShaderIds.EnemyWidth, width[(int)VisrCategory.Enemy]);
+            material.SetFloat(ShaderIds.EnemyIntensity, intensity[(int)VisrCategory.Enemy]);
 
-            material.SetColor(ShaderIds.AirFriendlyOutline, outline[(int)VisrCategory.AirFriendly]);
-            material.SetColor(ShaderIds.AirFriendlyFill, fill[(int)VisrCategory.AirFriendly]);
-            material.SetColor(ShaderIds.AirEnemyOutline, outline[(int)VisrCategory.AirEnemy]);
-            material.SetColor(ShaderIds.AirEnemyFill, fill[(int)VisrCategory.AirEnemy]);
-
-            material.SetColor(ShaderIds.SeaFriendlyOutline, outline[(int)VisrCategory.SeaFriendly]);
-            material.SetColor(ShaderIds.SeaFriendlyFill, fill[(int)VisrCategory.SeaFriendly]);
-            material.SetColor(ShaderIds.SeaEnemyOutline, outline[(int)VisrCategory.SeaEnemy]);
-            material.SetColor(ShaderIds.SeaEnemyFill, fill[(int)VisrCategory.SeaEnemy]);
-
-            material.SetColor(ShaderIds.GroundFriendlyOutline, outline[(int)VisrCategory.GroundFriendly]);
-            material.SetColor(ShaderIds.GroundFriendlyFill, fill[(int)VisrCategory.GroundFriendly]);
-            material.SetColor(ShaderIds.GroundEnemyOutline, outline[(int)VisrCategory.GroundEnemy]);
-            material.SetColor(ShaderIds.GroundEnemyFill, fill[(int)VisrCategory.GroundEnemy]);
-
-            material.SetColor(ShaderIds.UnitNeutralOutline, outline[(int)VisrCategory.UnitNeutral]);
-            material.SetColor(ShaderIds.UnitNeutralFill, fill[(int)VisrCategory.UnitNeutral]);
-            material.SetFloat(ShaderIds.UnitFillStrength, fillStrength[(int)VisrCategory.UnitNeutral]);
+            material.SetColor(ShaderIds.NeutralOutline, outline[(int)VisrCategory.Neutral]);
+            material.SetColor(ShaderIds.NeutralFill, fill[(int)VisrCategory.Neutral]);
+            material.SetFloat(ShaderIds.NeutralFillStrength, fillStrength[(int)VisrCategory.Neutral]);
+            material.SetFloat(ShaderIds.NeutralWidth, width[(int)VisrCategory.Neutral]);
+            material.SetFloat(ShaderIds.NeutralIntensity, intensity[(int)VisrCategory.Neutral]);
 
             material.SetColor(ShaderIds.SkyFill, _palette.SkyFill);
             material.SetFloat(ShaderIds.SkyFillStrength, _palette.SkyFillStrength);
             material.SetColor(ShaderIds.CoastColor, _palette.Coast);
+            material.SetFloat(ShaderIds.CoastWidth, _palette.CoastWidth);
             material.SetFloat(ShaderIds.CoastStrength, _palette.CoastStrength);
         }
 
@@ -505,6 +496,7 @@ namespace NOVISR.Rendering
             DestroySafe(_depthMaterial);
             DestroySafe(_compositeMaterial);
             DestroySafe(_fullscreenQuad);
+            DestroySafe(_fullscreenQuadFlipped);
 
             if (_maskMaterials != null)
             {

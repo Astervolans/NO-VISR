@@ -7,7 +7,7 @@ namespace NOVISR.Targets
     internal struct SolidPart
     {
         internal Renderer Renderer;
-        internal Mesh Mesh;      // null for skinned meshes (drawn through DrawRenderer)
+        internal Mesh Mesh;      // null for skinned and static-batched meshes (drawn via DrawRenderer)
         internal int Submesh;
 
         internal SolidPart(Renderer renderer, Mesh mesh, int submesh)
@@ -19,20 +19,76 @@ namespace NOVISR.Targets
     }
 
     /// <summary>
+    /// Cached LODGroup layout and per-frame evaluation slot so FrameBatcher
+    /// never calls LODGroup.GetLODs() (which allocates arrays) during rendering.
+    /// </summary>
+    internal sealed class LodGroupInfo
+    {
+        internal LODGroup Group;
+        internal Transform Transform;
+        internal Vector3 LocalReferencePoint;
+        internal float BaseSize;
+        internal float[] TransitionHeights;
+        internal Renderer[][] LodRenderers;
+
+        internal int LastFrame = -1;
+        internal int CachedRawLod;
+        internal int CachedFallbackLod;
+    }
+
+    /// <summary>Links a renderer to all LOD slots in its controlling LODGroup.</summary>
+    internal struct LodBinding
+    {
+        internal LodGroupInfo Info;
+        internal uint LodMask;
+    }
+
+    /// <summary>
     /// One renderer that belongs to the VISR target set, with its solid submeshes
     /// resolved once. Category may change on refresh (captures, faction changes).
     /// </summary>
     internal sealed class TargetEntry
     {
         internal Renderer Renderer;
+        internal Transform Transform;
+        internal int LayerBit;
         internal VisrCategory Category;
         internal SolidPart[] Parts;
 
         /// <summary>
-        /// True when the renderer belongs to a LODGroup. Such renderers are only
-        /// drawn when the game's culling marked them visible; otherwise every LOD
-        /// level would be drawn into the mask at once.
+        /// Precomputed bounding sphere in local (or scan-origin world) space so
+        /// FrameBatcher avoids per-frame Renderer.bounds native interop.
         /// </summary>
-        internal bool InLodGroup;
+        internal Vector3 LocalCenter;
+        internal float BoundingRadius;
+        internal Vector3 StaticCenter;
+        internal bool HasStaticCenter;
+        internal bool UseLiveBounds;
+
+        /// <summary>
+        /// Effective bounding radius of the owning unit or static structure, used so
+        /// small sub-parts (wings, pylons, wall panels) are not culled individually
+        /// before the whole object. Zero falls back to the renderer's own bounds.
+        /// </summary>
+        internal float GroupRadius;
+
+        /// <summary>
+        /// Direct LODGroup membership resolved at target build time. Avoids frame-delayed
+        /// Renderer.isVisible checks when a LODGroup is available.
+        /// </summary>
+        internal LodBinding Lod;
+
+        /// <summary>
+        /// Owning Unit for dynamic/building units (aircraft, vehicles, ships,
+        /// missiles, buildings). Null for static map scenery/terrain. Used to hide
+        /// the camera's own aircraft in cockpit view and exempt units from prop culling.
+        /// </summary>
+        internal Unit OwnerUnit;
+
+        /// <summary>
+        /// True only for base terrain mesh chunks so horizon terrain stays exempt
+        /// from MaxDistance/MinAngularSize culling while static props still cull.
+        /// </summary>
+        internal bool IsTerrainSurface;
     }
 }

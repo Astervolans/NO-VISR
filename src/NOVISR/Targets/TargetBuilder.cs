@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace NOVISR.Targets
 {
@@ -8,43 +9,54 @@ namespace NOVISR.Targets
     {
         /// <summary>
         /// Resolves the solid submeshes of one renderer. Returns null when the
-        /// renderer has no mesh or every submesh was classified as non-solid
-        /// (transparent, water, particle, ...).
+        /// renderer is a shadow-only/hidden proxy, has no mesh, or every submesh
+        /// was classified as non-solid (transparent, water, particle, ...).
         /// </summary>
         internal static SolidPart[] BuildParts(Renderer renderer, SolidClassifier classifier)
         {
             if (renderer == null || classifier == null)
                 return null;
 
+            if (renderer.shadowCastingMode == ShadowCastingMode.ShadowsOnly || renderer.forceRenderingOff)
+                return null;
+
+            Material[] materials = renderer.sharedMaterials;
+            if (materials == null || materials.Length == 0)
+                return null;
+
             Mesh mesh = null;
-            int submeshCount;
+            int count;
 
             if (renderer is MeshRenderer)
             {
-                MeshFilter filter = renderer.GetComponent<MeshFilter>();
-                if (filter == null || filter.sharedMesh == null)
-                    return null;
+                if (renderer.isPartOfStaticBatch)
+                {
+                    // Static-batched renderers reference a shared combined mesh; leave Mesh null
+                    // so FrameBatcher uses CommandBuffer.DrawRenderer with local material slots.
+                    count = materials.Length;
+                }
+                else
+                {
+                    MeshFilter filter = renderer.GetComponent<MeshFilter>();
+                    if (filter == null || filter.sharedMesh == null)
+                        return null;
 
-                mesh = filter.sharedMesh;
-                submeshCount = mesh.subMeshCount;
+                    mesh = filter.sharedMesh;
+                    count = Math.Min(mesh.subMeshCount, materials.Length);
+                }
             }
             else if (renderer is SkinnedMeshRenderer skinned)
             {
                 if (skinned.sharedMesh == null)
                     return null;
 
-                submeshCount = skinned.sharedMesh.subMeshCount;
+                count = Math.Min(skinned.sharedMesh.subMeshCount, materials.Length);
             }
             else
             {
                 return null;
             }
 
-            Material[] materials = renderer.sharedMaterials;
-            if (materials == null || materials.Length == 0)
-                return null;
-
-            int count = Math.Min(submeshCount, materials.Length);
             if (count <= 0)
                 return null;
 
