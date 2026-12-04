@@ -40,7 +40,8 @@ foreach ($name in @("NOVISR.dll", "NOVISR.pdb", "NOVISR.deps.json")) {
 }
 
 if (Test-Path $bundle) {
-    $newestShader = Get-ChildItem (Join-Path $root "unity\Assets\NOVISR") -Filter *.shader -File |
+    $newestShader = Get-ChildItem (Join-Path $root "unity\Assets\NOVISR") -File |
+        Where-Object { $_.Extension -in ".shader", ".cginc" } |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if ($newestShader -and (Get-Item $bundle).LastWriteTime -lt $newestShader.LastWriteTime) {
         Write-Warning "unity/Build/novisr.shaders is older than $($newestShader.Name). Run tools/build-shaders.ps1."

@@ -15,20 +15,7 @@ Shader "Hidden/NOVISR/Mask"
     {
         Tags { "RenderType" = "Opaque" "Queue" = "Overlay" }
 
-        Pass
-        {
-            Name "NOVISR Mask"
-            ZTest LEqual
-            ZWrite On
-            Cull Off
-            Blend Off
-            ColorMask R
-
-            CGPROGRAM
-            #pragma vertex vert
-            #pragma fragment frag
-            #pragma target 3.0
-            #pragma multi_compile_instancing
+        CGINCLUDE
             #include "UnityCG.cginc"
 
             float _MaskValue;
@@ -52,10 +39,43 @@ Shader "Hidden/NOVISR/Mask"
                 return o;
             }
 
-            float frag(v2f i) : SV_Target
+            float4 frag(v2f i) : SV_Target
             {
-                return _MaskValue;
+                return float4(_MaskValue, _MaskValue, 0.0, 0.0);
             }
+        ENDCG
+
+        Pass
+        {
+            Name "NOVISR Mask"
+            ZTest LEqual
+            ZWrite On
+            Cull Off
+            Blend Off
+            ColorMask R
+
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma target 3.0
+            #pragma multi_compile_instancing
+            ENDCG
+        }
+
+        Pass
+        {
+            Name "NOVISR_PACKED_MASK"
+            ZTest LEqual
+            ZWrite On
+            Cull Off
+            Blend Off
+            ColorMask G
+
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma target 3.0
+            #pragma multi_compile_instancing
             ENDCG
         }
     }

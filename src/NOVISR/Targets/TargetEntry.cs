@@ -3,21 +3,6 @@ using NOVISR.Core;
 
 namespace NOVISR.Targets
 {
-    /// <summary>One drawable submesh of a target renderer.</summary>
-    internal struct SolidPart
-    {
-        internal Renderer Renderer;
-        internal Mesh Mesh;      // null for skinned and static-batched meshes (drawn via DrawRenderer)
-        internal int Submesh;
-
-        internal SolidPart(Renderer renderer, Mesh mesh, int submesh)
-        {
-            Renderer = renderer;
-            Mesh = mesh;
-            Submesh = submesh;
-        }
-    }
-
     /// <summary>
     /// Cached LODGroup layout and per-frame evaluation slot so FrameBatcher
     /// never calls LODGroup.GetLODs() (which allocates arrays) during rendering.
@@ -53,7 +38,8 @@ namespace NOVISR.Targets
         internal Transform Transform;
         internal int LayerBit;
         internal VisrCategory Category;
-        internal SolidPart[] Parts;
+        internal Mesh Mesh; // null for skinned and static-batched renderers (DrawRenderer)
+        internal int[] SolidSubmeshes;
 
         /// <summary>
         /// Precomputed bounding sphere in local (or scan-origin world) space so

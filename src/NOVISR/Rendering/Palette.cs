@@ -4,7 +4,7 @@ using NOVISR.Core;
 namespace NOVISR.Rendering
 {
     /// <summary>
-    /// Resolved per-frame colours, widths and intensities for each VISR channel.
+    /// Colours, widths and intensities for each VISR channel in the active colour space.
     /// </summary>
     internal sealed class Palette
     {
