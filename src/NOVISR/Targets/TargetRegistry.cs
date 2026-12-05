@@ -1081,6 +1081,13 @@ namespace NOVISR.Targets
                     if (scenery[i] != null)
                         _extraUnits.Add(scenery[i]);
                 }
+
+                Container[] containers = UnityEngine.Object.FindObjectsOfType<Container>(true);
+                for (int i = 0; i < containers.Length; i++)
+                {
+                    if (containers[i] != null)
+                        _extraUnits.Add(containers[i]);
+                }
             }
             catch
             {
@@ -1096,7 +1103,7 @@ namespace NOVISR.Targets
             if (!unit.gameObject.activeInHierarchy)
                 return false;
 
-            if (unit is Container || unit is Observer || unit is PilotDismounted)
+            if (unit is Observer || unit is PilotDismounted)
                 return false;
 
             return true;
@@ -1109,6 +1116,14 @@ namespace NOVISR.Targets
                 // Scenery stays terrain-like: it is part of the ground clutter, not
                 // an independent building silhouette.
                 category = VisrCategory.Terrain;
+                return true;
+            }
+
+            if (unit is Container)
+            {
+                // Cargo/supply containers are visible world objects but have no
+                // faction channel; use the static category so they get a mask entry.
+                category = VisrCategory.Static;
                 return true;
             }
 

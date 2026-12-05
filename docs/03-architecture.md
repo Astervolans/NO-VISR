@@ -249,13 +249,15 @@ debugColor(center, sky)
 - `renderer.enabled && gameObject.activeInHierarchy`
 - `(camera.cullingMask & (1 << layer)) != 0`，与深度预通道一致；
   座舱专用层/HUD 层不会在外部视角被错误描边。
-- **唯一可见性判据是 Unity 的 `Renderer.isVisible`**：
-  - 它是 Unity 相机裁剪的结果，包含当前 LOD 等级与 cross-fade；
-  - 不再使用自建球体视锥、最大距离、最小角尺寸或自定义 LOD 选级；
-  - 这些自定义判断曾把 Unity 正在绘制的远景/小建筑或 LOD 切换对象误剔除。
-- 代价：`isVisible` 是“任意相机可见”，可能包含只被阴影/探针相机看到的对象；
-  它们通常不在主画面内，mask 多画的像素不可见。
-- 注册仍由 `TargetRegistry` 决定（层、材质、扫描范围）；**未注册的可见对象不会被画**。
+- **普通目标**：只使用 Unity 的 `Renderer.isVisible`。
+- **LODGroup 目标**：每个 group 只画一个等级——**已注册且 enabled 的最高细节等级**
+  （通常是 LOD0）。`isVisible` 对同一 group 的多个 LOD（甚至阴影 LOD）会同时为 true，
+  全部绘制会让低细节/代理 LOD 在真实物体前面写 mask/depth，导致 mask 缺块或整屏被
+  地形/代理几何覆盖。选中的单一 LOD 使用主相机 `GeometryUtility` 视锥平面判断，
+  因为 Unity 实际渲染的可能是另一个 LOD 等级。
+- 代价：远景也会画 LOD0 几何，mask 顶点开销高于 Unity 当前 LOD；
+  但保证覆盖，且不会让非激活 LOD 污染深度。
+- 注册仍由 `TargetRegistry` 决定；未注册的可见对象不会被画。
   `MaskDebug` 会定期扫描并记录这类 renderer。
 
 ## 7. 性能
@@ -294,8 +296,9 @@ debugColor(center, sky)
    两辆同阵营坦克、两栋同为 Static 的建筑贴在一起时只画外轮廓，不画接缝；
    这是 mask 边界法的固有限制。轮廓本身**不再依赖深度跳变**，
    因此不会再出现“深度接近时整条轮廓消失”的闪烁。
-4. **LOD**：静态扫描包含所有 LOD 级别；可见性由 Unity `Renderer.isVisible` 决定，
-   cross-fade 时可能同时绘制多个 LOD。视觉形状一致，但增加 GPU 开销。
+4. **LOD**：静态扫描包含所有 LOD 级别；mask 每个 LODGroup 只画**一个**已注册的
+   最高细节等级（通常 LOD0），不再同时画多个 `isVisible=true` 的 LOD。
+   远景使用 LOD0 会增加顶点/批次开销，但避免非激活 LOD 写入深度遮挡真实物体。
 5. **合并网格**：地图上合并的整片城市网格无法拆成单栋，只能得到合并轮廓。
 6. **相机深度不使用**：因此水下、后处理深度相关特性不参与 VISR；这也是 MSAA 问题的规避手段。
 7. **中心角度限制是透视近似**：按相机垂直 FOV + 宽高比重建方向，不处理镜头位移、

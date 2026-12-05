@@ -81,6 +81,8 @@ namespace NOVISR.Rendering
         private readonly List<Batch> _activeDepthBatches = new List<Batch>(512);
         private readonly List<DirectDraw> _directDraws = new List<DirectDraw>(256);
         private readonly Matrix4x4[] _instanceChunk = new Matrix4x4[InstanceLimit];
+        private readonly Dictionary<LodGroupInfo, int> _preferredLods = new Dictionary<LodGroupInfo, int>(256);
+        private readonly Plane[] _frustumPlanes = new Plane[6];
 
         private int _cullingMask;
         private Unit _cockpitUnit;
@@ -130,8 +132,54 @@ namespace NOVISR.Rendering
             _cockpitUnit = cockpitUnit;
             _ignoreUnityVisibility = ignoreUnityVisibility;
 
+            GeometryUtility.CalculateFrustumPlanes(camera, _frustumPlanes);
+            _preferredLods.Clear();
+            ComputePreferredLods(registry.Statics);
+            ComputePreferredLods(registry.Units);
+
             AddEntries(registry.Statics);
             AddEntries(registry.Units);
+        }
+
+        /// <summary>
+        /// Selects exactly one LOD level per LODGroup: the most detailed level
+        /// that has at least one enabled/active registered renderer. Renderer.isVisible
+        /// is true for several LOD levels (and for shadow-pass levels), so drawing
+        /// every "visible" level lets inactive LOD proxies write mask/depth in front
+        /// of the real geometry. One level per group also means LOD0 is drawn even
+        /// when Unity renders a coarser level, so mask silhouette coverage does not
+        /// depend on the exact native LOD selection.
+        /// </summary>
+        private void ComputePreferredLods(IReadOnlyList<TargetEntry> entries)
+        {
+            for (int i = 0; i < entries.Count; i++)
+            {
+                TargetEntry entry = entries[i];
+                if (entry == null || entry.Lod.Info == null || entry.Lod.LodMask == 0u)
+                    continue;
+
+                Renderer renderer = entry.Renderer;
+                if (renderer == null || !renderer.enabled || !renderer.gameObject.activeInHierarchy)
+                    continue;
+
+                int level = LowestSetBit(entry.Lod.LodMask);
+                if (level < 0)
+                    continue;
+
+                if (!_preferredLods.TryGetValue(entry.Lod.Info, out int current) || level < current)
+                    _preferredLods[entry.Lod.Info] = level;
+            }
+        }
+
+        private static int LowestSetBit(uint mask)
+        {
+            for (int i = 0; i < 32; i++)
+            {
+                if ((mask & (1u << i)) != 0u)
+                    return i;
+            }
+
+            return -1;
         }
 
         private void AddEntries(IReadOnlyList<TargetEntry> entries)
@@ -171,18 +219,35 @@ namespace NOVISR.Rendering
             if ((_cullingMask & entry.LayerBit) == 0)
                 return false;
 
-            // Diagnostic MaskAll: ignore Unity's visibility, but still respect
-            // enabled/active/layer and the cockpit-self exclusion.
+            // LOD groups get exactly one level: the most detailed registered level.
+            // Renderer.isVisible is true for multiple LOD levels (and for shadow
+            // passes), and drawing all of them lets inactive low-detail/proxy
+            // geometry write mask and depth in front of the real object.
+            if (entry.Lod.Info != null && entry.Lod.LodMask != 0u)
+            {
+                if (!_preferredLods.TryGetValue(entry.Lod.Info, out int preferredLod))
+                    return false;
+
+                if ((entry.Lod.LodMask & (1u << preferredLod)) == 0u)
+                    return false;
+
+                if (_ignoreUnityVisibility)
+                    return true;
+
+                // The preferred (usually LOD0) renderer may not be the level Unity
+                // is currently drawing, so isVisible can be false for it. Use the
+                // camera's actual frustum planes and the renderer's current bounds
+                // instead; the mask must cover the object in view regardless of
+                // which LOD the game chose.
+                Bounds bounds = renderer.bounds;
+                if (bounds.extents.sqrMagnitude <= 0.0001f)
+                    return true;
+                return GeometryUtility.TestPlanesAABB(_frustumPlanes, bounds);
+            }
+
             if (_ignoreUnityVisibility)
                 return true;
 
-            // Visibility is Unity's decision. Renderer.isVisible reflects the
-            // camera culling result (including the active LOD level), is updated
-            // before this pass, and is "any camera" rather than just the base
-            // camera. The mod deliberately does not add its own frustum, distance,
-            // angular-size or LOD heuristics here: those produced false negatives
-            // (notably for distant or LOD-transitioning buildings/units). The
-            // registry/classifier still decides what geometry can enter the mask.
             return renderer.isVisible;
         }
 

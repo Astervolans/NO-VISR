@@ -3,6 +3,34 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.7 — 2026-12-06
+
+修复多 LOD 同时写入 mask/depth 导致的遮挡与随机缺块。
+
+### 原因
+
+- `Renderer.isVisible` 对同一个 LODGroup 的多个等级（以及阴影 LOD）会同时为 true；
+- 0.2.5/0.2.6 直接按 `isVisible` 绘制，导致多个 LOD 同时进入 mask 和深度预通道；
+- 非激活/低细节 LOD 可能是大包围盒、代理或地形补片，会在真实物体前面写 mask/depth，
+  造成“非地形 mask 缺失”和位置相关遮挡；
+- 日志里 `visible=7754`（远大于注册静态对象数）以及 `MaskAll` 下非地形 mask 几乎消失，
+  都符合这个机理。
+
+### 修复
+
+- 每个 LODGroup 只选择一个等级：**已注册且 enabled 的最高细节等级**（通常 LOD0）；
+- 其它等级不再绘制，避免代理/低细节几何污染 mask/depth；
+- 选中等级用主相机 `GeometryUtility` 视锥平面判断，不依赖该 LOD renderer 的
+  `isVisible`（Unity 可能正在渲染另一个等级）；
+- 非 LODGroup 目标继续使用 `Renderer.isVisible`；
+- `Container`（MunitionsContainer/fuelContainer 等）不再跳过，归入 `Static` 注册；
+- `MaskAll` 也只画每个 group 的单一首选 LOD，避免之前“全 LOD 全画”的副作用。
+
+### 验证
+
+- `dotnet build`：0 警告 0 错误。
+- 未部署、未启动游戏。
+
 ## 0.2.6 — 2026-12-06
 
 新增两个 mask 诊断开关，用来区分“未注册 / isVisible=false / 深度遮挡”。
