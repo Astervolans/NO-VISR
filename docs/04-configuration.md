@@ -77,13 +77,13 @@
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
 | `MaskDebug` | `false` | 用半透明彩色覆盖显示 VISR mask 的类别；需要 VISR 激活 |
-| `MaskAll` | `false` | 诊断：忽略 `Renderer.isVisible`，把所有已注册目标画进 mask；需 MaskDebug |
+| `MaskAll` | `false` | 诊断：忽略视锥和 LOD 剔除，把所有已注册目标画进 mask；需 MaskDebug |
 | `MaskNoDepth` | `false` | 诊断：mask 前清空 VISR 深度，绕过深度测试；需 MaskDebug |
 
 诊断流程：
 
-1. 正常 MaskDebug：缺失对象无色 → 看日志的 `UNREGISTERED`；若示例就是该对象，问题在注册。
-2. 开 `MaskAll`：对象出现 → 已注册，问题在 `Renderer.isVisible`（或 Unity 认为不可见）；
+1. 正常 MaskDebug：缺失对象无色 → 看日志的 `UNREGISTERED in view`；若示例就是该对象，问题在注册。
+2. 开 `MaskAll`：对象出现 → 已注册，问题在视锥/LOD 剔除；
    仍不出现 → 未注册/不支持/绘制失败。
 3. 开 `MaskNoDepth`：对象出现 → 被 VISR 深度预通道遮挡（ZTest）；仍不出现 → mask 几何未提交。
 
@@ -91,11 +91,15 @@
 
 - 正常 VISR 叠加层被替换为 **mask 类别覆盖色**（不是叠加在轮廓上，而是整屏半透明覆盖）。
 - 左上角显示 `MASK DEBUG` 和图例（图例独立于 `ShowHud`；只要 VISR 激活就显示）。
-- 可见性完全由 Unity 的 `Renderer.isVisible` 决定；`MASK DEBUG` 的日志会定期扫描
-  “Unity 可见但未注册”的 renderer（含 layer 直方图与示例名），用于发现注册侧遗漏。
+- 可见性由“主相机视锥 + LOD 注册状态”决定；`MASK DEBUG` 的日志会定期扫描
+  “视锥内、enabled 但未注册”的 renderer（含 layer 直方图与示例名），用于发现注册侧遗漏。
 - 噪点与中心角度限制在调试视图中不生效，便于看完整 mask。
-- 每 120 帧输出 `VISR mask debug` 日志（可见数、救回数、frustum/LOD 原因）；
-- 每 300 帧扫描一次“Unity 可见但未注册”的 renderer，输出 world/unit-owned/ignored、
+- 每 120 帧输出两行统计：
+  - `VISR mask debug`：可见数、部件数、批次数、条目数、按类别分布；
+  - `VISR mask cull`：LOD group 数、无 enabled 等级的 fallback 数、注册等级不全的
+    partial 数及示例、LODGroup 下但无绑定的 unbound 数，以及 disabled/inactive/
+    layer/cockpit/otherLod/frustum 各剔除计数。
+- 每 300 帧扫描一次“视锥内、enabled 但未注册”的 renderer，输出 world/unit-owned/ignored、
   layer 直方图与示例对象名。若这些示例就是缺 mask 的对象，问题在注册侧而不是剔除。
 - 颜色对应：
 

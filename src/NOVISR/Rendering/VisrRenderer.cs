@@ -299,7 +299,8 @@ namespace NOVISR.Rendering
 
                 _palette.Refresh(_config);
                 _batcher.Build(_registry, camera, GetCockpitHiddenUnit(),
-                    _config.MaskDebug.Value && _config.MaskAll.Value);
+                    _config.MaskDebug.Value && _config.MaskAll.Value,
+                    _config.MaskDebug.Value);
                 _maskYFlipped = renderingData.cameraData.IsCameraProjectionMatrixFlipped();
 
                 CommandBuffer cmd = CommandBufferPool.Get("NOVISR Mask");
@@ -326,13 +327,27 @@ namespace NOVISR.Rendering
                 if (_config.MaskDebug.Value && Time.frameCount % 120 == 0)
                 {
                     Log.Always(string.Format(
-                        "VISR mask debug: visible={0}, parts={1}, batches={2} (visibility from Renderer.isVisible).",
-                        _batcher.VisibleCount, _batcher.DrawnPartCount, _batcher.ActiveBatchCount));
+                        "VISR mask debug: visible={0}, parts={1}, batches={2}, entries={3}; registry: terrain={4}, props={5}, unitEntries={6}, unitGroups={7}; byCat={8}.",
+                        _batcher.VisibleCount, _batcher.DrawnPartCount, _batcher.ActiveBatchCount,
+                        _batcher.EntryCount, _registry.TerrainCount, _registry.StaticCount,
+                        _registry.UnitCount, _registry.UnitGroupCount, _batcher.FormatCategoryCounts()));
+                    Log.Always(string.Format(
+                        "VISR mask cull: lodGroups={0}, fallback={1}, partial={2} [{3}], unbound={4}, lodDrawn={5}; skipped: disabled={6}, inactive={7}, layer={8}, cockpit={9}, otherLod={10}, frustum={11}.",
+                        _batcher.LodGroupCount, _batcher.LodFallbackGroups, _batcher.LodPartialGroups,
+                        _batcher.FormatPartialLodExamples(), _batcher.UnboundLodEntries,
+                        _batcher.DrawnLodEntries, _batcher.SkippedDisabled, _batcher.SkippedInactive,
+                        _batcher.SkippedLayer, _batcher.SkippedCockpit, _batcher.SkippedOtherLod,
+                        _batcher.SkippedFrustum));
+
+                    if (_batcher.UnitSkipExampleCount > 0)
+                    {
+                        Log.Always("VISR mask units skipped: " + _batcher.FormatUnitSkipExamples() + ".");
+                    }
                 }
 
                 if (_config.MaskDebug.Value && Time.frameCount % 300 == 0)
                 {
-                    _registry.LogVisibleUnregistered();
+                    _registry.LogVisibleUnregistered(camera);
                 }
             }
             catch (Exception e)

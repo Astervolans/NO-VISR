@@ -209,14 +209,14 @@ debugColor(center, sky)
 - 调试视图不应用噪点、中心角度限制、填充和轮廓。
 - HUD 图例在 `VisrController.OnGUI` 中绘制；颜色与 shader 的线性调色板近似对应。
 - `_SrcBlend/_DstBlend/_DebugMode` 与 `_MaskSchema` 一起做 DLL/bundle 兼容检查。
-- `99. Debug/MaskAll=true`：忽略 `Renderer.isVisible`，把**所有已注册**目标画进 mask。
-  用于区分“已注册但 Unity 报不可见”与“根本没注册”。
+- `99. Debug/MaskAll=true`：忽略视锥和 LOD 剔除，把**所有已注册**目标画进 mask。
+  用于区分“已注册但被剔除”与“根本没注册”。
 - `99. Debug/MaskNoDepth=true`：mask 前清空 VISR 深度，绕过 ZTest。
   用于区分“已提交但被深度预通道遮挡”与“mask 根本没画到”。
-- `MaskDebug` 每 300 帧扫描一次可见但未注册的 renderer：
+- `MaskDebug` 每 300 帧扫描一次“视锥内、enabled 但未注册”的 renderer：
   - 非灯光示例、灯光示例、ignored-scene 示例分开输出；
   - 额外输出 Billboard/Sprite 等非 Mesh/Skinned 类型直方图；
-  - 示例带 `lod` 标记，便于发现 Active LOD 的 renderer 未注册。
+  - 示例带 `lod` 标记，便于发现某 LOD 等级的 renderer 未注册。
 
 
 ## 6. 目标分类
@@ -246,19 +246,30 @@ debugColor(center, sky)
 
 ### 6.3 可见性
 
-- `renderer.enabled && gameObject.activeInHierarchy`
-- `(camera.cullingMask & (1 << layer)) != 0`，与深度预通道一致；
+- `forceRenderingOff == false`、`gameObject.activeInHierarchy`、
+  `(camera.cullingMask & (1 << layer)) != 0`，与深度预通道一致；
   座舱专用层/HUD 层不会在外部视角被错误描边。
-- **普通目标**：只使用 Unity 的 `Renderer.isVisible`。
-- **LODGroup 目标**：每个 group 只画一个等级——**已注册且 enabled 的最高细节等级**
-  （通常是 LOD0）。`isVisible` 对同一 group 的多个 LOD（甚至阴影 LOD）会同时为 true，
-  全部绘制会让低细节/代理 LOD 在真实物体前面写 mask/depth，导致 mask 缺块或整屏被
-  地形/代理几何覆盖。选中的单一 LOD 使用主相机 `GeometryUtility` 视锥平面判断，
-  因为 Unity 实际渲染的可能是另一个 LOD 等级。
+- **不读取 `Renderer.isVisible`**。它是“任意相机上一帧可见”的全局状态，
+  会随探针/阴影/目标相机以及 LOD 选择变化，且可能晚一帧；用它会让 mask
+  随镜头距离和角度时隐时现。
+- **普通目标**：只要求 `renderer.enabled`，再用主相机 `GeometryUtility`
+  视锥平面判断（MeshRenderer 用扫描时缓存的网格包围球，Skinned/静态合批
+  用 `Renderer.bounds`）。
+- **LODGroup 目标**：每个 group 只画**一个**等级：
+  - 优先用“已注册且当前 `enabled` 的最高细节等级”，与 Unity 当前渲染的等级一致；
+  - 若 Unity 选择的等级未被注册（材质被判为透明/代理，或不是 `MeshRenderer`），
+    回退到已注册的最低索引等级（通常是 LOD0），保证覆盖；
+  - 若整个 group 被 LOD 距离剔除（所选 renderer 未 enabled 且组内没有任何
+    `isVisible` 等级），跳过，避免把远景已剔除的几何画回来；
+  - 选中的等级只用视锥判断，不看 `enabled`/`isVisible`，所以同一对象在近景、
+    远景、侧视、俯视下始终有 mask。
 - 代价：远景也会画 LOD0 几何，mask 顶点开销高于 Unity 当前 LOD；
   但保证覆盖，且不会让非激活 LOD 污染深度。
-- 注册仍由 `TargetRegistry` 决定；未注册的可见对象不会被画。
-  `MaskDebug` 会定期扫描并记录这类 renderer。
+- 注册仍由 `TargetRegistry` 决定；未注册的对象不会被画。
+  `MaskDebug` 会定期扫描“视锥内、enabled、但未注册”的 renderer。
+- `MaskDebug` 日志额外输出 LOD 完整性统计：group 数、没有 enabled 等级的
+  group 数（fallback）、注册等级数少于总等级数的 group 数（partial）及示例、
+  以及“在 LODGroup 下但不在任何 LOD 槽位”的 renderer 数（unbound）。
 
 ## 7. 性能
 
@@ -297,7 +308,7 @@ debugColor(center, sky)
    这是 mask 边界法的固有限制。轮廓本身**不再依赖深度跳变**，
    因此不会再出现“深度接近时整条轮廓消失”的闪烁。
 4. **LOD**：静态扫描包含所有 LOD 级别；mask 每个 LODGroup 只画**一个**已注册的
-   最高细节等级（通常 LOD0），不再同时画多个 `isVisible=true` 的 LOD。
+   等级（优先 Unity 当前 enabled 的等级，缺失时回退到最低索引等级）。
    远景使用 LOD0 会增加顶点/批次开销，但避免非激活 LOD 写入深度遮挡真实物体。
 5. **合并网格**：地图上合并的整片城市网格无法拆成单栋，只能得到合并轮廓。
 6. **相机深度不使用**：因此水下、后处理深度相关特性不参与 VISR；这也是 MSAA 问题的规避手段。
@@ -308,8 +319,9 @@ debugColor(center, sky)
 10. **要拆开同类对象需要逐对象 ID**：当前 R8 mask 只存 0–9 的类别；
     如果后续需要“两辆同阵营坦克各自独立描边”，需要扩展 mask（第二通道或逐对象 ID）
     并放弃部分实例化合批。
-11. **`Renderer.isVisible` 是任意相机可见**：可能包含只被阴影/探针相机看到的 renderer，
-    mask 会多画但通常不在主画面内。它也可能有一帧延迟。
+11. **不使用 `Renderer.isVisible`**：该标志是“任意相机上一帧可见”的全局状态，
+    会随探针/阴影相机和 LOD 切换变化。可见性改由主相机视锥 + LOD 注册状态决定，
+    因此远处但仍在视锥内的物体会画进 mask（这正是本项目的预期）。
 12. **未注册的可见 renderer 不会被画**：层过滤（例如 Cockpit/CockpitAndExternal）、
     透明材质、非 MeshRenderer 类型仍可能不在 registry；用 `MaskDebug` 的
     `UNREGISTERED` 日志定位。

@@ -110,7 +110,7 @@ namespace NOVISR.Core
             MaskDebug = file.Bind("99. Debug", "MaskDebug", false,
                 "Overlay a colour-coded view of the VISR mask on the scene. Requires VISR to be active; noise and the centre limit are ignored while debugging.");
             MaskAll = file.Bind("99. Debug", "MaskAll", false,
-                "Diagnostic: draw every registered target into the mask, ignoring Renderer.isVisible. Requires MaskDebug. If an object appears only with this on, it is registered but Unity does not report it visible.");
+                "Diagnostic: draw every registered target into the mask, ignoring the camera frustum and LOD selection. Requires MaskDebug. If an object appears only with this on, it is registered but outside the tested view volume.");
             MaskNoDepth = file.Bind("99. Debug", "MaskNoDepth", false,
                 "Diagnostic: clear the VISR depth buffer before the mask pass so depth testing cannot hide mask geometry. Requires MaskDebug.");
         }

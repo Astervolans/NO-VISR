@@ -3,13 +3,46 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.8 — 2026-12-06
+
+修复单位/建筑 mask 随距离、镜头角度时隐时现。
+
+### 原因
+
+- 0.2.7 的“首选 LOD”仍依赖 `Renderer.enabled`，而 Unity 会用内部可见性标记
+  按相机选择 LOD；同一 renderer 的 `enabled` 在不同距离/相机下会变化；
+- 非 LOD 目标仍依赖 `Renderer.isVisible`，它是“任意相机上一帧可见”的全局状态，
+  会被探针、阴影、目标相机和 LOD 切换改写；
+- 当 Unity 选中的 LOD 等级没有注册（材质被判为透明/代理，或不是 MeshRenderer）时，
+  该 group 没有任何 enabled 的已注册等级，mask 直接消失；
+- 结果就是同一对象在近景/远景、不同机位下有时有 mask、有时没有。
+
+### 修复
+
+- 可见性不再读取 `Renderer.isVisible`；
+- 普通目标：`enabled + activeInHierarchy + cullingMask + 主相机视锥`；
+- LODGroup 目标：优先画“已注册且 enabled 的最高细节等级”；若该等级未注册，
+  回退到最低索引的已注册等级（通常 LOD0）；只有整个 group 被 LOD 距离剔除
+  （没有任何 `isVisible` 等级）时才跳过；
+- 选中的 LOD 等级不再检查 `enabled`/`isVisible`，只用视锥判断；
+- `MaskAll` 改为忽略视锥与 LOD 剔除，不再绕过 `enabled`；
+- `MaskDebug` 新增 LOD 完整性统计：`lodGroups`、`fallback`、`partial`（含示例）、
+  `unbound`，以及 disabled/inactive/layer/cockpit/otherLod/frustum 剔除计数；
+- `UNREGISTERED in view` 改用“视锥内 + enabled”扫描，不再依赖 `isVisible`。
+
+### 验证
+
+- `dotnet build`：0 警告 0 错误。
+- 未部署、未启动游戏。
+
 ## 0.2.7 — 2026-12-06
 
 修复多 LOD 同时写入 mask/depth 导致的遮挡与随机缺块。
 
 ### 原因
 
-- `Renderer.isVisible` 对同一个 LODGroup 的多个等级（以及阴影 LOD）会同时为 true；
+- `Renderer.isVisible` 对同一 group 的多个等级（以及阴影 LOD）可能同时为 true
+  （0.2.8 更正为：Unity 用内部可见性标记按相机选 LOD，`isVisible` 不稳定）；
 - 0.2.5/0.2.6 直接按 `isVisible` 绘制，导致多个 LOD 同时进入 mask 和深度预通道；
 - 非激活/低细节 LOD 可能是大包围盒、代理或地形补片，会在真实物体前面写 mask/depth，
   造成“非地形 mask 缺失”和位置相关遮挡；

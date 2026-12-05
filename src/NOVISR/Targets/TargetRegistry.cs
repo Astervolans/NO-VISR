@@ -79,11 +79,12 @@ namespace NOVISR.Targets
         /// mask no matter how the batcher culls; this separates registration gaps
         /// from culling bugs.
         /// </summary>
-        internal void LogVisibleUnregistered()
+        internal void LogVisibleUnregistered(Camera camera)
         {
             try
             {
                 Renderer[] renderers = UnityEngine.Object.FindObjectsOfType<Renderer>(true);
+                Plane[] planes = camera != null ? GeometryUtility.CalculateFrustumPlanes(camera) : null;
                 int world = 0;
                 int unitOwned = 0;
                 int ignored = 0;
@@ -101,8 +102,19 @@ namespace NOVISR.Targets
                 {
                     Renderer renderer = renderers[i];
                     if (renderer == null || !renderer.enabled ||
-                        !renderer.gameObject.activeInHierarchy || !renderer.isVisible)
+                        !renderer.gameObject.activeInHierarchy)
                         continue;
+
+                    // Registration gap = geometry the game draws inside the view
+                    // volume but VISR never classified. This deliberately does not
+                    // use Renderer.isVisible, which is per-camera and late.
+                    if (planes != null)
+                    {
+                        Bounds bounds = renderer.bounds;
+                        if (bounds.extents.sqrMagnitude > 0.0001f &&
+                            !GeometryUtility.TestPlanesAABB(planes, bounds))
+                            continue;
+                    }
 
                     string typeName = renderer.GetType().Name;
                     if (!(renderer is MeshRenderer) && !(renderer is SkinnedMeshRenderer))
@@ -163,7 +175,7 @@ namespace NOVISR.Targets
                 }
 
                 Log.Always(string.Format(
-                    "VISR mask debug: UNREGISTERED visible: world={0}, unit-owned={1}, ignored={2}, other-types={3} [{4}]; layers: {5}; non-light: {6}; light: {7}; ignored: {8}.",
+                    "VISR mask debug: UNREGISTERED in view (enabled+frustum): world={0}, unit-owned={1}, ignored={2}, other-types={3} [{4}]; layers: {5}; non-light: {6}; light: {7}; ignored: {8}.",
                     world, unitOwned, ignored, otherTypes,
                     typeBuilder.Length > 0 ? typeBuilder.ToString() : "none",
                     FormatLayerSkips(layers),
@@ -183,6 +195,7 @@ namespace NOVISR.Targets
         internal int TerrainCount => _terrainCount;
         internal int StaticCount => _staticCount;
         internal int UnitCount => _units.Count;
+        internal int UnitGroupCount => _unitGroups.Count;
 
         internal bool HasAnyTargets => _statics.Count > 0 || _units.Count > 0;
 
@@ -761,7 +774,7 @@ namespace NOVISR.Targets
                 }
             }
 
-            LodBinding lod = ResolveLodBinding(renderer);
+            LodBinding lod = ResolveLodBinding(renderer, out bool hasLodGroup);
             return new TargetEntry
             {
                 Renderer = renderer,
@@ -776,14 +789,16 @@ namespace NOVISR.Targets
                 UseLiveBounds = useLiveBounds,
                 GroupRadius = groupRadius,
                 Lod = lod,
+                HasUnboundLodGroup = hasLodGroup && lod.Info == null,
                 OwnerUnit = ownerUnit,
                 IsTerrainSurface = isTerrainSurface,
             };
         }
 
-        private LodBinding ResolveLodBinding(Renderer renderer)
+        private LodBinding ResolveLodBinding(Renderer renderer, out bool hasLodGroup)
         {
             LODGroup group = renderer.GetComponentInParent<LODGroup>();
+            hasLodGroup = group != null;
             if (group == null)
                 return default;
 

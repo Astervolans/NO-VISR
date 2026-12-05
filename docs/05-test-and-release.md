@@ -21,7 +21,7 @@ Copy-Item dist\NOVISR.dll, dist\novisr.shaders $dst -Force
 启动游戏后检查 `BepInEx/LogOutput.log`：
 
 ```text
-[Info   :   BepInEx] Loading [NO-VISR 0.2.7]
+[Info   :   BepInEx] Loading [NO-VISR 0.2.8]
 [Info   :NO-VISR] VISR shaders loaded from ...\novisr.shaders.
 [Info   :NO-VISR] VISR renderer ready.
 [Info   :NO-VISR] Static scan '...': N terrain, M props; ...
@@ -38,6 +38,7 @@ Copy-Item dist\NOVISR.dll, dist\novisr.shaders $dst -Force
 | 3 | 机库/座舱 | 座舱视角 + 机库外 | 透明玻璃/座舱不被染色；帧率 |
 | 4 | 透明特效/黑物体 | 烟雾、火焰、灯光贴图附近 | 轮廓不被遮挡；透明物不填充；无黑洞 |
 | 5 | 飞机/地面单位特写 | 10–50 m 近距，俯视 + 仰视 | 上下左右完整轮廓；单位填充 |
+| 6 | 距离扫描 | 同一单位/建筑从 50 m 连续拉到 2 km 再拉回，并左右转动镜头 | mask 覆盖连续，不随 LOD 切换或视角变化出现缺口 |
 
 每个场景至少两张：**VISR 关闭 / 开启**，同一机位、同一时刻、同一天气。
 
@@ -142,8 +143,9 @@ git checkout visual/NNNN
 | 只有天空变蓝，没有地形线 | terrain 扫描数量；`terrainMaterial` 是否拿到；depth 是否被天空物体写满 |
 | 建筑只有上缘 | 是否误用了旧 shader；确认 bundle 是新的 `Composite` |
 | 建筑底部缺线 | 邻居分类是否把地形误判为同通道；`Mask` 的 ZWrite 是否打开 |
-| 建筑/单位时隐时现 | 可见性已交给 `Renderer.isVisible`；检查对象是否根本没注册（日志 `UNREGISTERED` 示例/layer） |
-| 城市掉帧 | 批次数量、LOD 重复；可见性现在跟随 Unity，mask 会绘制更多远景/小目标 |
+| 建筑/单位时隐时现 | 已不再读取 `Renderer.isVisible`；检查 `VISR mask cull` 的 `partial`/`unbound`/`fallback` 与剔除计数；再看 `UNREGISTERED in view` 示例是否就是该对象 |
+| 远景单位/建筑缺 mask | 看 `VISR mask cull` 的 `lodGroups` 与 `fallback`；若 `partial` 示例包含该对象，说明某些 LOD 等级的材质被判为透明，已回退到最低已注册等级 |
+| 城市掉帧 | 批次数量、LOD 重复；每个 LODGroup 只画一个等级，但远景画 LOD0，顶点开销高于 Unity 当前 LOD |
 | 静态建筑/设施没有轮廓 | 是否仍被归到 `Terrain`；检查 `Static` 通道与 `SampleSolidRing` |
 | 同类对象接缝没有线 | 预期限制：mask 只到类别级；需要逐对象 ID 才能拆开 |
 | 海面整片发亮 | `Water` 通道是否被填了颜色；检查 `Palette`/shader 的 water 分支 |

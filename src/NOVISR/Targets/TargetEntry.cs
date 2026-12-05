@@ -79,6 +79,14 @@ namespace NOVISR.Targets
         internal LodBinding Lod;
 
         /// <summary>
+        /// True when the renderer sits under a LODGroup but none of the group's
+        /// LOD slots reference it. Such a renderer is not managed by that group
+        /// (Unity renders it independently); the flag exists so the diagnostics
+        /// can distinguish "LOD membership lost" from "no LOD group at all".
+        /// </summary>
+        internal bool HasUnboundLodGroup;
+
+        /// <summary>
         /// Owning Unit for dynamic/building units (aircraft, vehicles, ships,
         /// missiles, buildings). Null for static map scenery/terrain. Used to hide
         /// the camera's own aircraft in cockpit view and exempt units from prop culling.
@@ -87,7 +95,7 @@ namespace NOVISR.Targets
 
         /// <summary>
         /// True only for base terrain mesh chunks. Kept for classification/debug;
-        /// visibility is now decided by Unity's Renderer.isVisible.
+        /// visibility is decided by the camera frustum in FrameBatcher.
         /// </summary>
         internal bool IsTerrainSurface;
     }
