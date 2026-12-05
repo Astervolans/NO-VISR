@@ -86,17 +86,22 @@ namespace NOVISR.Rendering
             try
             {
                 RenderTexture mask = _targets.Mask;
-                RenderTexture previous = RenderTexture.active;
-                RenderTexture.active = mask;
+                int width = mask.width;
+                int height = mask.height;
 
-                Texture2D texture = new Texture2D(mask.width, mask.height, TextureFormat.R8, false, true);
-                texture.ReadPixels(new Rect(0, 0, mask.width, mask.height), 0, 0, false);
+                RenderTexture previous = RenderTexture.active;
+                RenderTexture temporary = RenderTexture.GetTemporary(
+                    width, height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
+                Graphics.Blit(mask, temporary);
+
+                RenderTexture.active = temporary;
+                Texture2D texture = new Texture2D(width, height, TextureFormat.RGBA32, false, true);
+                texture.ReadPixels(new Rect(0, 0, width, height), 0, 0, false);
                 texture.Apply(false, true);
                 RenderTexture.active = previous;
+                RenderTexture.ReleaseTemporary(temporary);
 
                 Color32[] pixels = texture.GetPixels32();
-                int width = texture.width;
-                int height = texture.height;
                 UnityEngine.Object.Destroy(texture);
 
                 return uv =>
@@ -111,7 +116,7 @@ namespace NOVISR.Rendering
             }
             catch (Exception e)
             {
-                Log.Warn("VISR mask readback failed: " + e.Message);
+                Log.Warn("VISR mask readback failed: " + e);
                 return null;
             }
         }

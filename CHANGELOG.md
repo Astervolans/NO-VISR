@@ -3,6 +3,22 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.15 — 2026-12-06
+
+修复 mask 回读失败（导出中显示 `mask=(-1,-1)`）。
+
+- 旧实现直接把 R8 RenderTexture 读进 R8 `Texture2D`，在 D3D11 上 `ReadPixels`
+  会失败并被 `catch` 吞掉，导致采样器为 null；
+- 改为先 `Graphics.Blit` 到 ARGB32 临时 RT，再读进 RGBA32 `Texture2D`；
+- 采样改为单位屏幕位置 3×3 邻域（±1% 屏幕）取最大值，避免正中心落在部件缝隙；
+- dump 头部输出 `maskSampler=ok|unavailable`；若为 unavailable，日志中会有
+  `VISR mask readback failed` 的完整异常。
+
+### 验证
+
+- `dotnet build`：0 警告 0 错误。
+- 未部署、未启动游戏。
+
 ## 0.2.14 — 2026-12-06
 
 在单位导出中加入 **mask 纹理回读采样**，用于区分“mask 里没有像素”与“有值但合成没显示”。

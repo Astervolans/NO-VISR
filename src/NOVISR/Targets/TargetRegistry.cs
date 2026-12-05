@@ -308,11 +308,12 @@ namespace NOVISR.Targets
             StringBuilder builder = new StringBuilder(128 * 1024);
             builder.AppendLine("NO-VISR unit dump " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             builder.AppendLine(string.Format(
-                "camera pos=({0:F1}, {1:F1}, {2:F1}) fov={3:F1} far={4:F0}; units={5}",
+                "camera pos=({0:F1}, {1:F1}, {2:F1}) fov={3:F1} far={4:F0}; units={5}; maskSampler={6}",
                 cameraPosition.x, cameraPosition.y, cameraPosition.z,
                 camera != null ? camera.fieldOfView : 0f,
                 camera != null ? camera.farClipPlane : 0f,
-                rows.Count));
+                rows.Count,
+                maskSampler != null ? "ok" : "unavailable"));
             builder.AppendLine("columns: d=distance(m) type 'name' cat=category dis=disabled act=activeInHierarchy valid=registry-valid reg=registered entries=entries parts=solid submeshes act=active entries en=enabled entries frustum=in-frustum entries forceOff=forceRenderingOff entries batched=parts sent to mask batch layer=layer in camera mask cockpit=hidden as cockpit self screen=unit centre on screen uv=viewport position lod=groups/levels/registered levels/enabled levels unreg=solid unregistered renderers mask=(sampled at uv, sampled at vertically flipped uv)");
             builder.AppendLine();
 
@@ -544,8 +545,8 @@ namespace NOVISR.Targets
             int maskFlip = -1;
             if (onScreen && maskSampler != null)
             {
-                maskTop = maskSampler(new Vector2(viewport.x, viewport.y));
-                maskFlip = maskSampler(new Vector2(viewport.x, 1f - viewport.y));
+                maskTop = SampleMaskNeighbourhood(maskSampler, viewport.x, viewport.y);
+                maskFlip = SampleMaskNeighbourhood(maskSampler, viewport.x, 1f - viewport.y);
             }
 
             string line = string.Format(
@@ -607,6 +608,23 @@ namespace NOVISR.Targets
                 Registered = group != null && entries.Length > 0,
                 HasGap = hasGap,
             };
+        }
+
+        private static int SampleMaskNeighbourhood(Func<Vector2, int> sampler, float u, float v)
+        {
+            int max = 0;
+            const float offset = 0.01f;
+            for (int dy = -1; dy <= 1; dy++)
+            {
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    int sample = sampler(new Vector2(u + dx * offset, v + dy * offset));
+                    if (sample > max)
+                        max = sample;
+                }
+            }
+
+            return max;
         }
 
         private static Unit ResolveCockpitHiddenUnit()
