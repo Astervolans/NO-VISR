@@ -24,6 +24,10 @@ Shader "Hidden/NOVISR/Composite"
         _SkyDepth ("Sky depth threshold", Float) = 500000
         _MaskSchema ("Mask schema version", Float) = 2
 
+        _DebugMode ("Mask debug overlay", Float) = 0
+        _SrcBlend ("Source blend", Float) = 1
+        _DstBlend ("Destination blend", Float) = 1
+
         _OutlineColor ("Unified outline colour", Color) = (0.30, 0.90, 1.0, 1)
         _OutlineWidth ("Unified outline width", Float) = 1.5
         _OutlineIntensity ("Unified outline intensity", Float) = 1.1
@@ -54,7 +58,7 @@ Shader "Hidden/NOVISR/Composite"
             ZTest Always
             ZWrite Off
             Cull Off
-            Blend One One
+            Blend [_SrcBlend] [_DstBlend]
             ColorMask RGB
 
             CGPROGRAM
@@ -69,6 +73,7 @@ Shader "Hidden/NOVISR/Composite"
 
             float _SkyDepth;
             float _MaskSchema;
+            float _DebugMode;
 
             float4 _OutlineColor;
             float _OutlineWidth;
@@ -338,6 +343,27 @@ Shader "Hidden/NOVISR/Composite"
                 return 1.0 - smoothstep(inner, halfAngle, angle);
             }
 
+            // Debug view: one flat colour per mask value, alpha blended over the
+            // scene. Colours are linear; they are deliberately bright and
+            // distinct rather than matched to the normal VISR palette.
+            float4 DebugColorOf(int c, bool sky)
+            {
+                if (c == CAT_NONE)
+                    return sky
+                        ? float4(0.00, 0.02, 0.08, 0.55)   // no geometry / sky
+                        : float4(1.00, 0.00, 1.00, 0.85);  // depth without a mask entry
+                if (c == CAT_TERRAIN)    return float4(0.00, 0.35, 0.00, 0.75);
+                if (c == CAT_STATIC)     return float4(0.55, 0.40, 0.00, 0.85);
+                if (c == CAT_BUILDING_F) return float4(0.00, 0.25, 0.90, 0.85);
+                if (c == CAT_BUILDING_E) return float4(0.90, 0.00, 0.00, 0.85);
+                if (c == CAT_BUILDING_N) return float4(0.45, 0.45, 0.45, 0.85);
+                if (c == CAT_UNIT_F)     return float4(0.00, 0.90, 0.35, 0.90);
+                if (c == CAT_UNIT_E)     return float4(1.00, 0.25, 0.00, 0.90);
+                if (c == CAT_UNIT_N)     return float4(0.90, 0.90, 0.70, 0.90);
+                if (c == CAT_WATER)      return float4(0.00, 0.08, 0.80, 0.75);
+                return float4(1.0, 1.0, 1.0, 1.0);
+            }
+
             float4 frag(v2f i) : SV_Target
             {
                 float2 uv = i.uv;
@@ -345,6 +371,11 @@ Shader "Hidden/NOVISR/Composite"
                 int center = MaskAt(uv);
                 float depth = DepthAt(uv);
                 bool centerSky = (center == CAT_NONE) && (depth > _SkyDepth);
+
+                // Debug replaces the normal overlay: no fill, outline, noise or
+                // centre-limit mask. The material switches to alpha blending.
+                if (_DebugMode > 0.5)
+                    return DebugColorOf(center, centerSky);
 
                 float3 color = float3(0.0, 0.0, 0.0);
                 if (centerSky)

@@ -72,6 +72,30 @@
 - 整个叠加层（物体/天空填充、轮廓、海岸线、噪点）都会随角度淡出。
 - 角度为 `180` 时等价于关闭限制；镜头位移或非常规投影下是近似值。
 
+## 99. Debug
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `MaskDebug` | `false` | 用半透明彩色覆盖显示 VISR mask 的类别；需要 VISR 激活 |
+
+开启后：
+
+- 正常 VISR 叠加层被替换为 **mask 类别覆盖色**（不是叠加在轮廓上，而是整屏半透明覆盖）。
+- 左上角显示 `MASK DEBUG` 和图例（图例独立于 `ShowHud`；只要 VISR 激活就显示）。
+- 噪点与中心角度限制在调试视图中不生效，便于看完整 mask。
+- 用半透明覆盖而不是整屏替换，场景仍可辨认；颜色为近似色，精确值见 shader 的 `DebugColorOf()`。
+- 颜色对应：
+
+  | 颜色 | 含义 |
+  | --- | --- |
+  | 深蓝 | 无几何/天空（mask = 0 且 depth > SkyDepth） |
+  | 品红 | 有深度但没有 mask 条目（潜在漏洞，mask = 0 且 depth ≤ SkyDepth） |
+  | 绿 | Terrain |
+  | 黄褐 | Static |
+  | 蓝 / 红 / 灰 | Building Friendly / Enemy / Neutral |
+  | 亮绿 / 橙 / 米白 | Unit Friendly / Enemy / Neutral |
+  | 深蓝偏亮 | Water |
+
 ## 调参建议
 
 - **轮廓太亮/太暗**：调 `2. Outline/Intensity`，不要靠填充提亮轮廓。

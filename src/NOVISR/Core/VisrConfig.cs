@@ -51,6 +51,11 @@ namespace NOVISR.Core
         internal readonly ConfigEntry<bool> CenterLimitEnabled;
         internal readonly ConfigEntry<float> CenterLimitAngle;
 
+        // ------------------------------------------------------------------
+        // 99. Debug
+        // ------------------------------------------------------------------
+        internal readonly ConfigEntry<bool> MaskDebug;
+
         internal VisrConfig(ConfigFile file)
         {
             // -- 1. General ------------------------------------------------
@@ -98,6 +103,10 @@ namespace NOVISR.Core
             CenterLimitAngle = file.Bind("5. Center limit", "Angle", 90f,
                 new ConfigDescription("Full angular width of the overlay cone in degrees: 90 keeps the centre ±45°. 180 = the whole view.",
                     new AcceptableValueRange<float>(10f, 180f)));
+
+            // -- 99. Debug ------------------------------------------------
+            MaskDebug = file.Bind("99. Debug", "MaskDebug", false,
+                "Overlay a colour-coded view of the VISR mask on the scene. Requires VISR to be active; noise and the centre limit are ignored while debugging.");
         }
     }
 }

@@ -14,7 +14,43 @@ namespace NOVISR.UI
     internal sealed class VisrController : MonoBehaviour
     {
         private GUIStyle _style;
+        private GUIStyle _debugTitleStyle;
+        private GUIStyle _legendStyle;
         private bool _startApplied;
+
+        // Display-space approximations of the linear colours in
+        // Composite.shader's DebugColorOf(). Keep the order in sync with
+        // VisrCategory (None/sky, no-mask, Terrain, Static, Building F/E/N,
+        // Unit F/E/N, Water).
+        private static readonly string[] DebugLabels =
+        {
+            "None / sky",
+            "No mask (depth)",
+            "Terrain",
+            "Static",
+            "Building friendly",
+            "Building enemy",
+            "Building neutral",
+            "Unit friendly",
+            "Unit enemy",
+            "Unit neutral",
+            "Water",
+        };
+
+        private static readonly Color[] DebugColors =
+        {
+            new Color(0.00f, 0.10f, 0.25f, 1f),
+            new Color(1.00f, 0.00f, 1.00f, 1f),
+            new Color(0.00f, 0.62f, 0.00f, 1f),
+            new Color(0.77f, 0.66f, 0.00f, 1f),
+            new Color(0.00f, 0.53f, 0.95f, 1f),
+            new Color(0.95f, 0.00f, 0.00f, 1f),
+            new Color(0.70f, 0.70f, 0.70f, 1f),
+            new Color(0.00f, 0.95f, 0.62f, 1f),
+            new Color(1.00f, 0.53f, 0.00f, 1f),
+            new Color(0.95f, 0.95f, 0.85f, 1f),
+            new Color(0.00f, 0.32f, 0.90f, 1f),
+        };
 
         private void Update()
         {
@@ -79,12 +115,57 @@ namespace NOVISR.UI
 
         private void OnGUI()
         {
-            if (Plugin.Settings == null || Plugin.State == null)
+            VisrConfig config = Plugin.Settings;
+            VisrState state = Plugin.State;
+            if (config == null || state == null || !state.Active)
                 return;
 
-            if (!Plugin.Settings.ShowHud.Value || !Plugin.State.Active)
+            bool showHud = config.ShowHud.Value;
+            bool maskDebug = config.MaskDebug.Value;
+            if (!showHud && !maskDebug)
                 return;
 
+            EnsureStyles();
+
+            float y = 16f;
+            if (showHud)
+            {
+                GUI.Label(new Rect(16f, y, 160f, 24f), "VISR", _style);
+                y += 26f;
+            }
+
+            if (maskDebug)
+            {
+                GUI.Label(new Rect(16f, y, 240f, 22f), "MASK DEBUG", _debugTitleStyle);
+                y += 24f;
+                DrawMaskLegend(new Rect(16f, y, 190f, DebugLabels.Length * 16f + 12f));
+            }
+        }
+
+        private void DrawMaskLegend(Rect panel)
+        {
+            Color previous = GUI.color;
+
+            GUI.color = new Color(0f, 0f, 0f, 0.55f);
+            GUI.DrawTexture(panel, Texture2D.whiteTexture);
+
+            for (int i = 0; i < DebugLabels.Length; i++)
+            {
+                float rowY = panel.y + 6f + i * 16f;
+
+                GUI.color = DebugColors[i];
+                GUI.DrawTexture(new Rect(panel.x + 8f, rowY + 2f, 10f, 10f), Texture2D.whiteTexture);
+
+                GUI.color = Color.white;
+                GUI.Label(new Rect(panel.x + 24f, rowY - 1f, panel.width - 28f, 16f),
+                    DebugLabels[i], _legendStyle);
+            }
+
+            GUI.color = previous;
+        }
+
+        private void EnsureStyles()
+        {
             if (_style == null)
             {
                 _style = new GUIStyle(GUI.skin.label)
@@ -98,7 +179,29 @@ namespace NOVISR.UI
                 };
             }
 
-            GUI.Label(new Rect(16f, 16f, 160f, 24f), "VISR", _style);
+            if (_debugTitleStyle == null)
+            {
+                _debugTitleStyle = new GUIStyle(_style)
+                {
+                    fontSize = 13,
+                    normal =
+                    {
+                        textColor = new Color(1f, 0.85f, 0.25f, 0.98f),
+                    },
+                };
+            }
+
+            if (_legendStyle == null)
+            {
+                _legendStyle = new GUIStyle(GUI.skin.label)
+                {
+                    fontSize = 12,
+                    normal =
+                    {
+                        textColor = new Color(1f, 1f, 1f, 0.95f),
+                    },
+                };
+            }
         }
     }
 }

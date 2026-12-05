@@ -33,6 +33,7 @@ namespace NOVISR.Rendering
         private static readonly string[] RequiredCompositeProperties =
         {
             "_VisrMask", "_VisrDepth", "_SkyDepth", "_MaskSchema",
+            "_SrcBlend", "_DstBlend", "_DebugMode",
             "_OutlineColor", "_OutlineWidth", "_OutlineIntensity",
             "_ObjectFill", "_ObjectFillStrength",
             "_SkyFill", "_SkyFillStrength",
@@ -468,6 +469,11 @@ namespace NOVISR.Rendering
             material.SetTexture(ShaderIds.VisrDepth, _targets.Depth);
             material.SetFloat(ShaderIds.SkyDepth, VisrTuning.SkyDepth);
             material.SetFloat(ShaderIds.MaskSchema, MaskSchemaVersion);
+
+            bool maskDebug = _config.MaskDebug.Value;
+            material.SetFloat(ShaderIds.DebugMode, maskDebug ? 1f : 0f);
+            material.SetFloat(ShaderIds.SrcBlend, (float)(maskDebug ? BlendMode.SrcAlpha : BlendMode.One));
+            material.SetFloat(ShaderIds.DstBlend, (float)(maskDebug ? BlendMode.OneMinusSrcAlpha : BlendMode.One));
 
             material.SetColor(ShaderIds.OutlineColor, _palette.Outline);
             material.SetFloat(ShaderIds.OutlineWidth, _palette.Width);

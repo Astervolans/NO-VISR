@@ -48,7 +48,7 @@ src/NOVISR/
 │   ├── Palette.cs            配置 -> 统一轮廓/两种填充的最终颜色
 │   └── ShaderIds.cs          PropertyToID 常量
 └── UI/
-    ├── VisrController.cs     按键、输入门控、左上角 HUD
+    ├── VisrController.cs     按键、输入门控、左上角 HUD、mask 调试图例
     └── VisrRadialMenu.cs     径向菜单 Harmony 注入
 ```
 
@@ -188,6 +188,27 @@ color *= centerLimitMask(uv)
 
 - 圆锥绕视线前方旋转对称，因此 UV 的 V 翻转不影响结果。
 - 整个叠加层（填充、轮廓、海岸线、噪点）都乘以该 mask；角度 180° 时 mask 恒为 1。
+
+### 5.3 Mask 调试视图
+
+`99. Debug/MaskDebug=true` 时，合成 shader 在正常填充/轮廓之前提前返回：
+
+```text
+debugColor(center, sky)
+  center == 0 && sky      -> 深蓝（天空）
+  center == 0 && !sky     -> 品红（有深度但无 mask 条目，提示漏洞）
+  center == 1             -> 绿（Terrain）
+  center == 2             -> 黄褐（Static）
+  center == 3/4/5         -> 蓝/红/灰（Building F/E/N）
+  center == 6/7/8         -> 亮绿/橙/米白（Unit F/E/N）
+  center == 9             -> 深蓝偏亮（Water）
+```
+
+- 材质在调试模式把 `_SrcBlend/_DstBlend` 从 `One/One` 切成 `SrcAlpha/OneMinusSrcAlpha`，
+  所以看到的是**半透明覆盖层**，场景仍可辨认。
+- 调试视图不应用噪点、中心角度限制、填充和轮廓。
+- HUD 图例在 `VisrController.OnGUI` 中绘制；颜色与 shader 的线性调色板近似对应。
+- `_SrcBlend/_DstBlend/_DebugMode` 与 `_MaskSchema` 一起做 DLL/bundle 兼容检查。
 
 
 ## 6. 目标分类

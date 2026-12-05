@@ -2,10 +2,10 @@
 
 Nuclear Option 的 **VISR 轮廓叠加** 客户端 Mod（BepInEx 5 + URP）。
 
-`0.2.1` 起本项目为**最简功能版**：只保留一套统一轮廓、两种填充和透明材质剔除，
+`0.2.2` 起本项目为**最简功能版**：只保留一套统一轮廓、两种填充和透明材质剔除，
 并额外提供两个可选效果（夜视仪噪点、视野中心角度限制）。
 
-> **状态：0.2.1 最简版，代码与构建已验证，视觉尚未验收。**
+> **状态：0.2.2 最简版，代码与构建已验证，视觉尚未验收。**
 > 完整配色/分工种配置的版本保留在原分支历史（`v0.1.1`）中。
 > 首次测试请按 [`docs/05-test-and-release.md`](docs/05-test-and-release.md) 的场景截图验收。
 
@@ -20,8 +20,9 @@ Nuclear Option 的 **VISR 轮廓叠加** 客户端 Mod（BepInEx 5 + URP）。
 - **透明材质剔除**：灯光贴图、玻璃、透明特效不参与 VISR 的填充、描边与深度（始终启用）。
 - **夜视噪点（可选）**：类似原版夜视仪的动态颗粒噪点，可调强度。
 - **中心角度限制（可选）**：把整个叠加层限制在视野中心的一个圆锥内，可调角度。
+- **Mask 调试视图（可选）**：把 VISR 叠加层替换成按 mask 类别着色的半透明覆盖层，HUD 带图例。
 - **交互**：独立按键（默认 `V`）、主径向菜单 `VISR` 项、左上角状态提示（可关）。
-- **配置**：5 组基础配置（总开关/轮廓/填充/噪点/中心角度），F1 可调。
+- **配置**：5 组基础配置 + `99. Debug`（总开关/轮廓/填充/噪点/中心角度/调试），F1 可调。
 
 ## 环境
 
@@ -85,6 +86,7 @@ Nuclear Option 的 **VISR 轮廓叠加** 客户端 Mod（BepInEx 5 + URP）。
 | | `Strength` | `0.35` | 噪点强度 |
 | `5. Center limit` | `Enabled` | `false` | 只保留视野中心叠加层 |
 | | `Angle` | `90` | 完整锥角（90 = 中心 ±45°；180 = 全屏） |
+| `99. Debug` | `MaskDebug` | `false` | 彩色 mask 覆盖视图（需 VISR 激活） |
 
 > 旧版配置文件中的配色/距离/分工种键不再读取；升级后删掉旧 cfg 即可得到干净的最简配置。
 
@@ -131,6 +133,7 @@ AfterRenderingPostProcessing
       + unified outline / object fill / sky fill / coastline
       + optional noise
       + optional view-centre cone
+      + optional mask debug overlay (99. Debug/MaskDebug)
 ```
 
 通道表、合成数学、性能策略、已知限制见 [`docs/03-architecture.md`](docs/03-architecture.md)。
@@ -154,7 +157,7 @@ AfterRenderingPostProcessing
 
 - `proto/0044-approx`：旧原型快照，**不是**视觉基线。
 - `v0.1.1`：完整配置版本（8 组配色 / 距离 / 分工种配置）。
-- `v0.2.1`：当前**最简版**代码+构建基线（纯 mask 边界轮廓），**视觉未验收**。
+- `v0.2.2`：当前**最简版**代码+构建基线（纯 mask 边界轮廓 + mask 调试视图），**视觉未验收**。
 - `visual/NNNN`：按 `docs/05-test-and-release.md` 通过截图验收后打标签。
 
 回退：

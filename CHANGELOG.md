@@ -3,6 +3,27 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.2 — 2026-12-05
+
+新增 mask 调试视图。
+
+### 新增
+
+- `99. Debug/MaskDebug`：把 VISR 叠加层替换成按 mask 类别着色的半透明覆盖层。
+  - Terrain / Static / Building F,E,N / Unit F,E,N / Water 各有独立颜色；
+  - “有深度但没有 mask 条目”的区域显示品红，便于发现遮罩漏洞；
+  - HUD 显示 `MASK DEBUG` 与颜色图例；
+  - 调试视图忽略噪点和中心角度限制。
+- 合成 shader 的混合状态改为材质属性 `_SrcBlend/_DstBlend`：
+  正常 `One One` 加法，调试 `SrcAlpha OneMinusSrcAlpha` 覆盖。
+- `_DebugMode/_SrcBlend/_DstBlend` 加入 DLL/bundle 属性校验。
+
+### 验证
+
+- `dotnet build`：0 警告 0 错误。
+- Unity batchmode：Composite 的 vp/fp 编译通过，无 shader error。
+- 未部署、未启动游戏；视觉仍未验收。
+
 ## 0.2.1 — 2026-12-05
 
 修复“深度跳变不足时建筑/单位轮廓消失”。

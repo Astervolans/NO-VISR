@@ -21,7 +21,7 @@ Copy-Item dist\NOVISR.dll, dist\novisr.shaders $dst -Force
 启动游戏后检查 `BepInEx/LogOutput.log`：
 
 ```text
-[Info   :   BepInEx] Loading [NO-VISR 0.2.1]
+[Info   :   BepInEx] Loading [NO-VISR 0.2.2]
 [Info   :NO-VISR] VISR shaders loaded from ...\novisr.shaders.
 [Info   :NO-VISR] VISR renderer ready.
 [Info   :NO-VISR] Static scan '...': N terrain, M props; ...
@@ -79,6 +79,9 @@ testshots/2026-12-03/
 - [ ] 噪点关闭时画面与最简版一致；开启后只有 VISR 叠加层出现颗粒。
 - [ ] 中心角度限制关闭时全屏；开启 60°/90°/180° 时可见范围随角度变化，边缘平滑。
 - [ ] 中心角度限制开启后，噪点同样被限制在锥角内。
+- [ ] `99. Debug/MaskDebug=true` 时出现彩色 mask 覆盖与图例；
+      地形、Static、建筑、单位、水面颜色可区分；品红区域表示有深度但无 mask 条目。
+- [ ] MaskDebug 开关实时生效；关闭后恢复正常轮廓/填充。
 
 ### 交互
 
@@ -131,6 +134,7 @@ git checkout visual/NNNN
 | 现象 | 优先检查 |
 | --- | --- |
 | 完全没有 VISR | 日志是否加载 bundle；`Enabled`/`StartEnabled`；主相机是否为 Base；`HasAnyTargets` |
+| MaskDebug 没有颜色 | VISR 是否激活；是否已更新配套 bundle（`_DebugMode`/`_MaskSchema`）；材质 blend 是否切换 |
 | 只有天空变蓝，没有地形线 | terrain 扫描数量；`terrainMaterial` 是否拿到；depth 是否被天空物体写满 |
 | 建筑只有上缘 | 是否误用了旧 shader；确认 bundle 是新的 `Composite` |
 | 建筑底部缺线 | 邻居分类是否把地形误判为同通道；`Mask` 的 ZWrite 是否打开 |
