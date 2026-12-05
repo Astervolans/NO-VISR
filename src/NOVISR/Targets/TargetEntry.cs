@@ -86,8 +86,8 @@ namespace NOVISR.Targets
         internal Unit OwnerUnit;
 
         /// <summary>
-        /// True only for base terrain mesh chunks so horizon terrain stays exempt
-        /// from MaxDistance/MinAngularSize culling while static props still cull.
+        /// True only for base terrain mesh chunks. Kept for classification/debug;
+        /// visibility is now decided by Unity's Renderer.isVisible.
         /// </summary>
         internal bool IsTerrainSurface;
     }

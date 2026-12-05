@@ -21,7 +21,7 @@ Copy-Item dist\NOVISR.dll, dist\novisr.shaders $dst -Force
 启动游戏后检查 `BepInEx/LogOutput.log`：
 
 ```text
-[Info   :   BepInEx] Loading [NO-VISR 0.2.4]
+[Info   :   BepInEx] Loading [NO-VISR 0.2.5]
 [Info   :NO-VISR] VISR shaders loaded from ...\novisr.shaders.
 [Info   :NO-VISR] VISR renderer ready.
 [Info   :NO-VISR] Static scan '...': N terrain, M props; ...
@@ -82,9 +82,7 @@ testshots/2026-12-03/
 - [ ] `99. Debug/MaskDebug=true` 时出现彩色 mask 覆盖与图例；
       地形、Static、建筑、单位、水面颜色可区分；品红区域表示有深度但无 mask 条目。
 - [ ] MaskDebug 开关实时生效；关闭后恢复正常轮廓/填充。
-- [ ] MASK DEBUG 的 `Unity-visible rescued` 在正常场景接近 0；若持续非 0，
-      说明自建视锥/LOD 判断与 Unity 实际绘制不一致，需要继续收敛。
-- [ ] MaskDebug 日志中的 `Unity-visible but UNREGISTERED` 应为 0；
+- [ ] MASK DEBUG 日志中的 `Unity-visible but UNREGISTERED` 应为 0；
       若示例对象正是缺失 mask 的建筑/单位，说明它们没有进入目标集（层/材质/扫描问题）。
 
 ### 交互
@@ -142,7 +140,8 @@ git checkout visual/NNNN
 | 只有天空变蓝，没有地形线 | terrain 扫描数量；`terrainMaterial` 是否拿到；depth 是否被天空物体写满 |
 | 建筑只有上缘 | 是否误用了旧 shader；确认 bundle 是新的 `Composite` |
 | 建筑底部缺线 | 邻居分类是否把地形误判为同通道；`Mask` 的 ZWrite 是否打开 |
-| 建筑/单位时隐时现 | 看 `Unity-visible rescued`；检查 LOD 是否被自定义选级隐藏；`_registry` 是否收录该 renderer |
+| 建筑/单位时隐时现 | 可见性已交给 `Renderer.isVisible`；检查对象是否根本没注册（日志 `UNREGISTERED` 示例/layer） |
+| 城市掉帧 | 批次数量、LOD 重复；可见性现在跟随 Unity，mask 会绘制更多远景/小目标 |
 | 静态建筑/设施没有轮廓 | 是否仍被归到 `Terrain`；检查 `Static` 通道与 `SampleSolidRing` |
 | 同类对象接缝没有线 | 预期限制：mask 只到类别级；需要逐对象 ID 才能拆开 |
 | 海面整片发亮 | `Water` 通道是否被填了颜色；检查 `Palette`/shader 的 water 分支 |
@@ -152,5 +151,5 @@ git checkout visual/NNNN
 | 轮廓发绿/被夜视染色 | 合成是否在 `AfterRenderingPostProcessing`；是否误采样相机颜色 |
 | 噪点不出现 | `4. Noise/Enabled`；`Strength` 是否为 0；是否在 VISR 激活且 HasAnyTargets |
 | 中心限制无效/全黑 | `5. Center limit/Angle`；相机 FOV 是否异常；shader 是否收到 `_CenterLimit*` |
-| 城市掉帧 | 批次数、LOD 重复；可调 `VisrTuning.MaxTargetDistance` / `MinAngularSize` 后重编译 |
+| 城市掉帧 | 批次数量、LOD 重复；可见性现在跟随 Unity，mask 会绘制更多远景/小目标 |
 | 黑洞/重复渲染 | 是否出现两套深度来源；检查是否还有旧 NOBNV 同时加载 |

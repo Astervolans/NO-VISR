@@ -28,7 +28,7 @@ src/NOVISR/
 ├── Core/
 │   ├── VisrInfo.cs           GUID / 名称 / 版本 / bundle 文件名
 │   ├── VisrConfig.cs         最简配置（总开关/统一轮廓/两种填充/噪点/中心角度）
-│   ├── VisrTuning.cs         最简版固定调参（距离/角尺寸/道具尺寸/羽化等）
+│   ├── VisrTuning.cs         最简版固定调参（道具尺寸/天空深度/羽化/噪点帧率）
 │   ├── VisrState.cs          VISR 开关（独立于夜视）
 │   ├── VisrCategory.cs       mask 通道枚举 + 判定扩展
 │   ├── Log.cs                日志门面
@@ -42,7 +42,7 @@ src/NOVISR/
 │   └── TargetEntry.cs        renderer 条目
 ├── Rendering/
 │   ├── VisrRenderer.cs       相机钩子 + 两个 ScriptableRenderPass
-│   ├── FrameBatcher.cs       视锥/距离/角尺寸筛选 + 实例化批次
+│   ├── FrameBatcher.cs       Unity `Renderer.isVisible` 筛选 + 实例化批次
 │   ├── VisrTargets.cs        Depth / Mask RenderTexture
 │   ├── ShaderBundle.cs       AssetBundle 加载
 │   ├── Palette.cs            配置 -> 统一轮廓/两种填充的最终颜色
@@ -234,21 +234,21 @@ debugColor(center, sky)
 - renderer 缓存：`unit.transform` + `unit.partLookup` 的 `GetComponentsInChildren<Renderer>`，
   只保留 `MeshRenderer`/`SkinnedMeshRenderer`，每个 submesh 用 `SolidClassifier` 过滤一次。
 - `partLookup.Count` 变化时重建该单位的部件缓存（部件分离/销毁）。
-- 每帧只做视锥、距离、角尺寸与矩阵打包。
+- 每帧只读取 `Renderer.isVisible`、打包矩阵。
 
 ### 6.3 可见性
 
 - `renderer.enabled && gameObject.activeInHierarchy`
 - `(camera.cullingMask & (1 << layer)) != 0`，与深度预通道一致；
   座舱专用层/HUD 层不会在外部视角被错误描边。
-- **Unity 可见性兜底**：`Renderer.isVisible` 为 true 的 renderer 不会再被自建球体视锥
-  或 LOD 选级隐藏。Unity 的 LODGroup 是逐相机、可 cross-fade/带 hysteresis 的，
-  自建近似不可能完全一致。距离/最小角尺寸仍是硬上限（成本控制）。
-- 被兜底挽回的条目计入 `FrameBatcher.UnityRescuedCount`；mask 调试 HUD 与
-  `first mask` 日志都会显示，用于确认是否还有错误剔除。
-- `GeometryUtility.TestPlanesAABB` 不再作为唯一判据（旧版本会因投影/边界误差误删可见目标）。
-- 距离：非地形 > `VisrTuning.MaxTargetDistance` 跳过；地形不设距离上限（山脊要一直可见）。
-- 角尺寸：`radius / distance < VisrTuning.MinAngularSize` 跳过（城市性能）。
+- **唯一可见性判据是 Unity 的 `Renderer.isVisible`**：
+  - 它是 Unity 相机裁剪的结果，包含当前 LOD 等级与 cross-fade；
+  - 不再使用自建球体视锥、最大距离、最小角尺寸或自定义 LOD 选级；
+  - 这些自定义判断曾把 Unity 正在绘制的远景/小建筑或 LOD 切换对象误剔除。
+- 代价：`isVisible` 是“任意相机可见”，可能包含只被阴影/探针相机看到的对象；
+  它们通常不在主画面内，mask 多画的像素不可见。
+- 注册仍由 `TargetRegistry` 决定（层、材质、扫描范围）；**未注册的可见对象不会被画**。
+  `MaskDebug` 会定期扫描并记录这类 renderer。
 
 ## 7. 性能
 
@@ -259,7 +259,7 @@ debugColor(center, sky)
 | 单位分类 | 4Hz，renderer/材质结果缓存 |
 | 材质判定 | 每个 `Material` 只算一次，字典缓存 |
 | mask 绘制 | 按 (mesh, submesh, category) 实例化，每批 ≤1023 |
-| CPU | 每帧只做视锥/打包；无 `GetComponentsInChildren`、无 `GetTag`、无 `Shader.Find` |
+| CPU | 每帧只收集 Unity 可见目标与打包矩阵；无 `GetComponentsInChildren`、无 `GetTag`、无 `Shader.Find` |
 | GPU | 深度预通道只写 R + depth；mask 单通道 R8 一次清屏 |
 | 分辨率 | 全分辨率（跟随 `cameraTargetDescriptor`，与 render scale 一致） |
 | 透明 | 不写深度、不进 mask，不产生额外 pass |
@@ -280,14 +280,14 @@ debugColor(center, sky)
 
 1. **天空判定依赖“没有不透明几何”**。如果游戏把星空/太阳等画成 opaque 且覆盖全屏，
    天空填充会失效。当前假设它们位于透明队列/天空盒；需要测试场景 1/2 验证。
-2. **opaque 队列里伪装的透明材质**会写 VISR 深度（`DrawRenderers` 无法逐材质过滤）。
-   若发现玻璃/灯牌遮挡轮廓，需要改为自有 occluder 列表或运行时材质队列修正。
+2. **opaque 队列里伪装的透明材质**会通过 `SolidClassifier` 判定并写 VISR 深度。
+   若发现玻璃/灯牌遮挡轮廓，需要补充材质判定规则。
 3. **同通道相邻物体合并轮廓**：mask 只编码“类别”，不编码“对象 ID”。
    两辆同阵营坦克、两栋同为 Static 的建筑贴在一起时只画外轮廓，不画接缝；
    这是 mask 边界法的固有限制。轮廓本身**不再依赖深度跳变**，
    因此不会再出现“深度接近时整条轮廓消失”的闪烁。
-4. **LOD**：静态扫描包含所有 LOD 级别；mask 可能重复绘制同一物体的多个 LOD，
-   视觉上形状一致但增加 GPU 开销。若城市掉帧，优先加 LOD 去重。
+4. **LOD**：静态扫描包含所有 LOD 级别；可见性由 Unity `Renderer.isVisible` 决定，
+   cross-fade 时可能同时绘制多个 LOD。视觉形状一致，但增加 GPU 开销。
 5. **合并网格**：地图上合并的整片城市网格无法拆成单栋，只能得到合并轮廓。
 6. **相机深度不使用**：因此水下、后处理深度相关特性不参与 VISR；这也是 MSAA 问题的规避手段。
 7. **中心角度限制是透视近似**：按相机垂直 FOV + 宽高比重建方向，不处理镜头位移、
@@ -297,3 +297,8 @@ debugColor(center, sky)
 10. **要拆开同类对象需要逐对象 ID**：当前 R8 mask 只存 0–9 的类别；
     如果后续需要“两辆同阵营坦克各自独立描边”，需要扩展 mask（第二通道或逐对象 ID）
     并放弃部分实例化合批。
+11. **`Renderer.isVisible` 是任意相机可见**：可能包含只被阴影/探针相机看到的 renderer，
+    mask 会多画但通常不在主画面内。它也可能有一帧延迟。
+12. **未注册的可见 renderer 不会被画**：层过滤（例如 Cockpit/CockpitAndExternal）、
+    透明材质、非 MeshRenderer 类型仍可能不在 registry；用 `MaskDebug` 的
+    `UNREGISTERED` 日志定位。

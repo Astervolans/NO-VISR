@@ -3,6 +3,32 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.5 — 2026-12-05
+
+可见性完全交给 Unity。
+
+### 变更
+
+- 删除 `FrameBatcher` 的自建可见性判断：
+  - 球体视锥测试
+  - `MaxTargetDistance`
+  - `MinAngularSize`
+  - 自定义 LODGroup 选级
+- 现在只在通过 `enabled / activeInHierarchy / cullingMask / 座舱隐藏` 后使用
+  Unity 的 `Renderer.isVisible`。
+  - `isVisible` 已包含相机裁剪、LODGroup 当前等级/cross-fade；
+  - 不再因为距离、角尺寸、LOD 近似误剔除 Unity 正在绘制的建筑/单位；
+  - 代价是 mask 会绘制 Unity 认为可见的远景/小目标，并可能包含仅被阴影/探针相机看到的对象。
+- 移除 `UnityRescuedCount` 与相关 HUD/日志（不再需要兜底）。
+- 保留 `MaskDebug` 的“Unity 可见但未注册”扫描：注册侧仍是 mod 的唯一筛选来源。
+- 移除 `VisrTuning.MaxTargetDistance` / `MinAngularSize`。
+
+### 验证
+
+- `dotnet build`：0 警告 0 错误。
+- 注意：`Renderer.isVisible` 是“任意相机可见”且有一帧延迟；如果仍有缺口，
+  下一步应查注册侧（日志中的 `UNREGISTERED` 示例）或 mask 绘制/材质，而不是可见性阈值。
+
 ## 0.2.4 — 2026-12-05
 
 修正可见性诊断计数，并增加注册侧诊断。

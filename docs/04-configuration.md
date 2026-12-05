@@ -81,9 +81,9 @@
 开启后：
 
 - 正常 VISR 叠加层被替换为 **mask 类别覆盖色**（不是叠加在轮廓上，而是整屏半透明覆盖）。
-- 左上角显示 `MASK DEBUG`、图例与 `Unity-visible rescued` 计数（图例独立于 `ShowHud`；只要 VISR 激活就显示）。
-  `Unity-visible rescued` 表示本帧被自建视锥/LOD 判断误剔除、但 Unity 实际绘制而被兜底挽回的 renderer 数量；
-  正常应接近 0；若持续非 0，说明自建可见性判断仍偏严。
+- 左上角显示 `MASK DEBUG` 和图例（图例独立于 `ShowHud`；只要 VISR 激活就显示）。
+- 可见性完全由 Unity 的 `Renderer.isVisible` 决定；`MASK DEBUG` 的日志会定期扫描
+  “Unity 可见但未注册”的 renderer（含 layer 直方图与示例名），用于发现注册侧遗漏。
 - 噪点与中心角度限制在调试视图中不生效，便于看完整 mask。
 - 每 120 帧输出 `VISR mask debug` 日志（可见数、救回数、frustum/LOD 原因）；
 - 每 300 帧扫描一次“Unity 可见但未注册”的 renderer，输出 world/unit-owned/ignored、
@@ -107,5 +107,6 @@
 - **地面/建筑内部太亮**：降低 `3. Fill/ObjectStrength`（0.18 → 0.10）。
 - **夜视颗粒太强**：降低 `4. Noise/Strength` 或直接关闭。
 - **只想看中央区域**：开启 `5. Center limit`，把 `Angle` 调到 60–90。
-- **城市掉帧**：最简版没有暴露距离/角尺寸；性能相关常量固定在
-  `src/NOVISR/Core/VisrTuning.cs`（`MaxTargetDistance`、`MinAngularSize`、`MinPropSize`）。
+- **城市掉帧**：最简版没有暴露距离/角尺寸；性能常量只剩
+  `src/NOVISR/Core/VisrTuning.cs` 的 `MinPropSize`（静态扫描过滤）。
+  可见性已交给 Unity，不再有 `MaxTargetDistance`/`MinAngularSize`。

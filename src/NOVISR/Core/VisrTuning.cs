@@ -7,12 +7,6 @@ namespace NOVISR.Core
     /// </summary>
     internal static class VisrTuning
     {
-        /// <summary>Buildings, units and static props farther than this are not drawn (metres).</summary>
-        internal const float MaxTargetDistance = 20000f;
-
-        /// <summary>Targets whose radius/distance is below this are skipped.</summary>
-        internal const float MinAngularSize = 0.0012f;
-
         /// <summary>Static props smaller than this (metres) are ignored.</summary>
         internal const float MinPropSize = 1.5f;
 
