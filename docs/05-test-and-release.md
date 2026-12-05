@@ -21,7 +21,7 @@ Copy-Item dist\NOVISR.dll, dist\novisr.shaders $dst -Force
 启动游戏后检查 `BepInEx/LogOutput.log`：
 
 ```text
-[Info   :   BepInEx] Loading [NO-VISR 0.2.0]
+[Info   :   BepInEx] Loading [NO-VISR 0.2.1]
 [Info   :NO-VISR] VISR shaders loaded from ...\novisr.shaders.
 [Info   :NO-VISR] VISR renderer ready.
 [Info   :NO-VISR] Static scan '...': N terrain, M props; ...
@@ -64,6 +64,9 @@ testshots/2026-12-03/
 - [ ] 地形：山脊/地形与天空的交界连续、完整；**没有**等高线或网格线；没有断裂。
 - [ ] 建筑：上、下、左、右都有轮廓；不是只有顶部。
 - [ ] 建筑：友方、敌方、中立都处理；共用同一套轮廓颜色/线宽。
+- [ ] 静态建筑/设施：轮廓来自 mask 类别边界；与地形/其它类别相邻时，深度接近也不会消失。
+- [ ] 同类相邻对象（两辆同阵营坦克、两栋 Static 建筑）合并外轮廓是预期行为；
+      不应出现随距离/深度变化的闪烁。
 - [ ] 单位：空中/海上/地面都有轮廓 + 物体填充。
 - [ ] 地形：有物体填充，不是只有线。
 - [ ] 天空：有独立填充。
@@ -131,6 +134,8 @@ git checkout visual/NNNN
 | 只有天空变蓝，没有地形线 | terrain 扫描数量；`terrainMaterial` 是否拿到；depth 是否被天空物体写满 |
 | 建筑只有上缘 | 是否误用了旧 shader；确认 bundle 是新的 `Composite` |
 | 建筑底部缺线 | 邻居分类是否把地形误判为同通道；`Mask` 的 ZWrite 是否打开 |
+| 静态建筑/设施没有轮廓 | 是否仍被归到 `Terrain`；检查 `Static` 通道与 `SampleSolidRing` |
+| 同类对象接缝没有线 | 预期限制：mask 只到类别级；需要逐对象 ID 才能拆开 |
 | 海面整片发亮 | `Water` 通道是否被填了颜色；检查 `Palette`/shader 的 water 分支 |
 | 水下地形发亮 | 水面没有写进 mask；`WaterSource` 是否解析成功 |
 | 透明物遮挡轮廓 | 该材质是否在 opaque 队列；`SolidClassifier` 是否判为 solid |

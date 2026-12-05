@@ -28,10 +28,11 @@ namespace NOVISR.Rendering
     internal sealed class VisrRenderer : IDisposable
     {
         private const float FarSentinel = 1000000f;
+        private const float MaskSchemaVersion = 2f;
 
         private static readonly string[] RequiredCompositeProperties =
         {
-            "_VisrMask", "_VisrDepth", "_SkyDepth",
+            "_VisrMask", "_VisrDepth", "_SkyDepth", "_MaskSchema",
             "_OutlineColor", "_OutlineWidth", "_OutlineIntensity",
             "_ObjectFill", "_ObjectFillStrength",
             "_SkyFill", "_SkyFillStrength",
@@ -466,6 +467,7 @@ namespace NOVISR.Rendering
             material.SetTexture(ShaderIds.VisrMask, _targets.Mask);
             material.SetTexture(ShaderIds.VisrDepth, _targets.Depth);
             material.SetFloat(ShaderIds.SkyDepth, VisrTuning.SkyDepth);
+            material.SetFloat(ShaderIds.MaskSchema, MaskSchemaVersion);
 
             material.SetColor(ShaderIds.OutlineColor, _palette.Outline);
             material.SetFloat(ShaderIds.OutlineWidth, _palette.Width);

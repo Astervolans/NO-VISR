@@ -297,8 +297,7 @@ namespace NOVISR.Rendering
                     return false;
 
                 if (entry.OwnerUnit == null &&
-                    entry.Category != VisrCategory.Friendly &&
-                    entry.Category != VisrCategory.Enemy &&
+                    entry.Category == VisrCategory.Static &&
                     distanceSq > 1f && _minAngularSize > 0f)
                 {
                     float effRadius = entry.GroupRadius > 0f ? Mathf.Max(radius, entry.GroupRadius) : radius;
@@ -329,7 +328,7 @@ namespace NOVISR.Rendering
 
             bool keepBeyondLodCull =
                 entry.OwnerUnit != null ||
-                entry.Category != VisrCategory.Terrain ||
+                (entry.Category != VisrCategory.Terrain && entry.Category != VisrCategory.Static) ||
                 entry.IsTerrainSurface ||
                 entry.GroupRadius >= 12f;
 

@@ -275,8 +275,9 @@ namespace NOVISR.Targets
 
                     ownerAirbase = ResolveStaticAirbase(renderer);
                     category = ownerAirbase != null
-                        ? FactionResolver.ResolveAirbase(ownerAirbase, _localFaction)
-                        : VisrCategory.Terrain;
+                        ? FactionResolver.ResolveAirbase(ownerAirbase, _localFaction,
+                            VisrCategory.BuildingFriendly, VisrCategory.BuildingEnemy, VisrCategory.BuildingNeutral)
+                        : VisrCategory.Static;
                 }
 
                 TargetEntry entry = BuildEntry(renderer, category, groupRadius, onlyMeshRenderer: true, isTerrainSurface: isTerrain);
@@ -852,7 +853,8 @@ namespace NOVISR.Targets
             {
                 AirbaseStructure structure = _airbaseStructures[i];
                 if (structure.Entry != null && structure.Airbase != null)
-                    structure.Entry.Category = FactionResolver.ResolveAirbase(structure.Airbase, _localFaction);
+                    structure.Entry.Category = FactionResolver.ResolveAirbase(structure.Airbase, _localFaction,
+                        VisrCategory.BuildingFriendly, VisrCategory.BuildingEnemy, VisrCategory.BuildingNeutral);
             }
 
             List<Unit> allUnits;
@@ -974,14 +976,23 @@ namespace NOVISR.Targets
         {
             if (unit is Scenery)
             {
+                // Scenery stays terrain-like: it is part of the ground clutter, not
+                // an independent building silhouette.
                 category = VisrCategory.Terrain;
                 return true;
             }
 
-            if (unit is Building || unit is Aircraft ||
-                unit is Missile || unit is Ship || unit is GroundVehicle)
+            if (unit is Building)
             {
-                category = FactionResolver.Resolve(unit, _localFaction, _airbases);
+                category = FactionResolver.Resolve(unit, _localFaction, _airbases,
+                    VisrCategory.BuildingFriendly, VisrCategory.BuildingEnemy, VisrCategory.BuildingNeutral);
+                return true;
+            }
+
+            if (unit is Aircraft || unit is Missile || unit is Ship || unit is GroundVehicle)
+            {
+                category = FactionResolver.Resolve(unit, _localFaction, _airbases,
+                    VisrCategory.UnitFriendly, VisrCategory.UnitEnemy, VisrCategory.UnitNeutral);
                 return true;
             }
 

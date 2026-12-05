@@ -2,10 +2,10 @@
 
 Nuclear Option 的 **VISR 轮廓叠加** 客户端 Mod（BepInEx 5 + URP）。
 
-`0.2.0` 起本项目为**最简功能版**：只保留一套统一轮廓、两种填充和透明材质剔除，
+`0.2.1` 起本项目为**最简功能版**：只保留一套统一轮廓、两种填充和透明材质剔除，
 并额外提供两个可选效果（夜视仪噪点、视野中心角度限制）。
 
-> **状态：0.2.0 最简版，代码与构建已验证，视觉尚未验收。**
+> **状态：0.2.1 最简版，代码与构建已验证，视觉尚未验收。**
 > 完整配色/分工种配置的版本保留在原分支历史（`v0.1.1`）中。
 > 首次测试请按 [`docs/05-test-and-release.md`](docs/05-test-and-release.md) 的场景截图验收。
 
@@ -124,8 +124,8 @@ dist/
 
 ```text
 AfterRenderingTransparents
-  clear depth → DrawRenderers(opaque, depth material) → clear mask
-  → FrameBatcher.Draw(mask) → water(mask) → restore camera targets
+  clear depth → FrameBatcher.DrawDepth(depth) → clear mask
+  → FrameBatcher.Draw(mask) → water(mask/depth) → restore camera targets
 AfterRenderingPostProcessing
   full-screen additive composite(mask, depth) → screen
       + unified outline / object fill / sky fill / coastline
@@ -154,7 +154,7 @@ AfterRenderingPostProcessing
 
 - `proto/0044-approx`：旧原型快照，**不是**视觉基线。
 - `v0.1.1`：完整配置版本（8 组配色 / 距离 / 分工种配置）。
-- `v0.2.0`：当前**最简版**代码+构建基线，**视觉未验收**。
+- `v0.2.1`：当前**最简版**代码+构建基线（纯 mask 边界轮廓），**视觉未验收**。
 - `visual/NNNN`：按 `docs/05-test-and-release.md` 通过截图验收后打标签。
 
 回退：
@@ -169,7 +169,8 @@ git checkout <tag>
 
 1. 天空判定基于“没有不透明几何”；如果星空/太阳被画成全屏 opaque，天空填充会受影响。
 2. opaque 队列里伪装的透明材质会写 VISR 深度（`DrawRenderers` 无法逐材质过滤）。
-3. 同通道相邻建筑会合并外轮廓，不画接缝；合并的城市网格无法拆成单栋。
+3. 同类别相邻物体（如两辆同阵营坦克、两栋 Static 建筑）会合并外轮廓，不画接缝；
+   轮廓只来自 mask 类别边界，不再用深度跳变兜底。合并的城市网格无法拆成单栋。
 4. 静态扫描包含 LOD 级别，可能重复绘制；城市掉帧时优先做 LOD 去重。
 5. 不使用相机深度纹理，因此与 MSAA 深度相关的特性不参与 VISR。
 6. 中心角度限制按相机垂直 FOV + 宽高比重建视角方向；镜头位移/非常规投影下是近似值。

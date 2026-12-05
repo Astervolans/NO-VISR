@@ -22,10 +22,22 @@ namespace NOVISR.Targets
             return null;
         }
 
-        internal static VisrCategory Resolve(Unit unit, Faction localFaction, IReadOnlyList<Airbase> airbases)
+        /// <summary>
+        /// Resolves the faction channel for a unit, using the caller's channel
+        /// set (building or mobile unit). Unresolvable targets fall back to the
+        /// neutral channel and still get a solid mask entry, so their silhouette
+        /// is never merged into terrain.
+        /// </summary>
+        internal static VisrCategory Resolve(
+            Unit unit,
+            Faction localFaction,
+            IReadOnlyList<Airbase> airbases,
+            VisrCategory friendly,
+            VisrCategory enemy,
+            VisrCategory neutral)
         {
             if (unit == null || localFaction == null)
-                return VisrCategory.Neutral;
+                return neutral;
 
             try
             {
@@ -51,40 +63,45 @@ namespace NOVISR.Targets
                 if (hq == null)
                     hq = unit.MapHQ;
 
-                // Non-faction buildings that do not belong to any airbase are treated
-                // as terrain/static world structures rather than independent neutral targets.
-                if (hq == null && airbase == null && unit is Building)
-                    return VisrCategory.Terrain;
-
-                return ResolveHQ(hq, localFaction);
+                return ResolveHQ(hq, localFaction, friendly, enemy, neutral);
             }
             catch
             {
-                return VisrCategory.Neutral;
+                return neutral;
             }
         }
 
-        internal static VisrCategory ResolveAirbase(Airbase airbase, Faction localFaction)
+        internal static VisrCategory ResolveAirbase(
+            Airbase airbase,
+            Faction localFaction,
+            VisrCategory friendly,
+            VisrCategory enemy,
+            VisrCategory neutral)
         {
             if (airbase == null || localFaction == null)
-                return VisrCategory.Neutral;
+                return neutral;
 
             try
             {
-                return ResolveHQ(airbase.CurrentHQ, localFaction);
+                return ResolveHQ(airbase.CurrentHQ, localFaction, friendly, enemy, neutral);
             }
             catch
             {
-                return VisrCategory.Neutral;
+                return neutral;
             }
         }
 
-        internal static VisrCategory ResolveHQ(FactionHQ hq, Faction localFaction)
+        internal static VisrCategory ResolveHQ(
+            FactionHQ hq,
+            Faction localFaction,
+            VisrCategory friendly,
+            VisrCategory enemy,
+            VisrCategory neutral)
         {
             if (hq == null || hq.faction == null || localFaction == null)
-                return VisrCategory.Neutral;
+                return neutral;
 
-            return hq.faction == localFaction ? VisrCategory.Friendly : VisrCategory.Enemy;
+            return hq.faction == localFaction ? friendly : enemy;
         }
 
         private static Airbase FindOwningAirbase(Building building, IReadOnlyList<Airbase> airbases)

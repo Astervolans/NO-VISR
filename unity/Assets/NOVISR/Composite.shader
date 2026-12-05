@@ -22,6 +22,7 @@ Shader "Hidden/NOVISR/Composite"
         _VisrMask ("Mask", 2D) = "black" {}
         _VisrDepth ("Depth", 2D) = "black" {}
         _SkyDepth ("Sky depth threshold", Float) = 500000
+        _MaskSchema ("Mask schema version", Float) = 2
 
         _OutlineColor ("Unified outline colour", Color) = (0.30, 0.90, 1.0, 1)
         _OutlineWidth ("Unified outline width", Float) = 1.5
@@ -67,6 +68,7 @@ Shader "Hidden/NOVISR/Composite"
             float4 _VisrMask_TexelSize;
 
             float _SkyDepth;
+            float _MaskSchema;
 
             float4 _OutlineColor;
             float _OutlineWidth;
@@ -90,10 +92,14 @@ Shader "Hidden/NOVISR/Composite"
             // Must match VisrCategory in C#.
             #define CAT_NONE 0
             #define CAT_TERRAIN 1
-            #define CAT_FRIENDLY 2
-            #define CAT_ENEMY 3
-            #define CAT_NEUTRAL 4
-            #define CAT_WATER 5
+            #define CAT_STATIC 2
+            #define CAT_BUILDING_F 3
+            #define CAT_BUILDING_E 4
+            #define CAT_BUILDING_N 5
+            #define CAT_UNIT_F 6
+            #define CAT_UNIT_E 7
+            #define CAT_UNIT_N 8
+            #define CAT_WATER 9
 
             // Fixed internal tuning (was user-facing in the full build).
             #define RIDGE_SENSITIVITY 0.025
@@ -185,7 +191,7 @@ Shader "Hidden/NOVISR/Composite"
                 {
                     float2 nuv = uv + kOffsets[k] * stepUV;
                     int n = MaskAt(nuv);
-                    if (n == CAT_TERRAIN)
+                    if (n == CAT_TERRAIN || n == CAT_STATIC)
                     {
                         float nd = DepthAt(nuv);
                         if (IsCoastContact(depth, nd))
@@ -195,7 +201,7 @@ Shader "Hidden/NOVISR/Composite"
                         else if (depth > nd)
                         {
                             outline = 1.0;
-                            outlineCat = CAT_TERRAIN;
+                            outlineCat = n;
                         }
                     }
                 }
@@ -275,7 +281,7 @@ Shader "Hidden/NOVISR/Composite"
                 }
             }
 
-            void SampleSolidRing(float2 uv, float radius, int center, float depth, inout float outline, inout int outlineCat)
+            void SampleSolidRing(float2 uv, float radius, int center, inout float outline, inout int outlineCat)
             {
                 float2 stepUV = _VisrMask_TexelSize.xy * radius;
                 [unroll]
@@ -283,9 +289,12 @@ Shader "Hidden/NOVISR/Composite"
                 {
                     float2 nuv = uv + kOffsets[k] * stepUV;
                     int n = MaskAt(nuv);
-                    float nd = DepthAt(nuv);
 
-                    if (n != center || (nd - depth) > max(4.0, depth * 0.05))
+                    // A solid outline is a pure mask-category boundary. Do not
+                    // fall back to a depth threshold: that made whole silhouettes
+                    // disappear whenever two neighbouring objects happened to be
+                    // close in depth.
+                    if (n != center)
                     {
                         outline = 1.0;
                         outlineCat = center;
@@ -366,8 +375,8 @@ Shader "Hidden/NOVISR/Composite"
                 {
                     float w = OutlineWidthPx();
                     if (w > 2.2)
-                        SampleSolidRing(uv, w * 0.5, center, depth, outline, outlineCat);
-                    SampleSolidRing(uv, w, center, depth, outline, outlineCat);
+                        SampleSolidRing(uv, w * 0.5, center, outline, outlineCat);
+                    SampleSolidRing(uv, w, center, outline, outlineCat);
                 }
                 else if (centerSky)
                 {

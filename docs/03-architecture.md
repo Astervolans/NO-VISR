@@ -2,7 +2,7 @@
 
 ## 1. 设计不变量
 
-这五条是后续任何改动都不能破坏的约束：
+这七条是后续任何改动都不能破坏的约束：
 
 1. **一个目标集合**：每帧进入 VISR 的 renderer 只在 `TargetRegistry` 中分类一次，
    深度、mask、填充、描边使用同一份结果。
@@ -10,8 +10,8 @@
    mask 对它做 `ZTest LEqual`，合成用它的 R 通道判定天空。绝不混用 `_CameraDepthTexture`。
 3. **一个透明判定**：`SolidClassifier` 按材质缓存 `isSolid`。
    透明对象不进入 mask，也不进入 VISR 深度。
-4. **轮廓 = mask 边界**：不使用深度梯度生成建筑/单位轮廓；
-   深度梯度不参与任何轮廓判定。
+4. **建筑/单位/静态设施轮廓 = mask 类别边界**：`SampleSolidRing` 只比较类别，
+   不再用深度跳变兜底；深度只用于天空判定、海岸线接触和地形内部山脊。
 5. **合成 = 加法**：`Blend One One`，不采样相机颜色，放在 `AfterRenderingPostProcessing`。
 6. **一套样式**：地形边缘、海岸线、单位/建筑轮廓共用同一个颜色/线宽/强度；
    填充只有物体填充与天空填充两种。
@@ -104,24 +104,28 @@ CameraStateManager.mainCamera (Base camera, VISR active)
 ## 4. Mask 通道
 
 ```text
-0 None / 1 Terrain / 2 Friendly / 3 Enemy / 4 Neutral / 5 Water
+0 None / 1 Terrain / 2 Static /
+3 Building F / 4 Building E / 5 Building N /
+6 Unit F / 7 Unit E / 8 Unit N / 9 Water
 ```
 
 | 值 | 通道 | 来源 | 最简版样式 |
 | ---: | --- | --- | --- |
 | 0 | None | 无几何 | 天空填充；邻接实体时在天空侧补线 |
-| 1 | Terrain | 地图地形 tile、无阵营静态设施 | 物体填充 + 统一轮廓（含山脊） |
-| 2 | Friendly | 友方建筑/空中/海上/地面单位 | 物体填充 + 统一轮廓 |
-| 3 | Enemy | 敌方建筑/空中/海上/地面单位 | 物体填充 + 统一轮廓 |
-| 4 | Neutral | 无阵营建筑/单位 | 物体填充 + 统一轮廓 |
-| 5 | Water | 水面 mesh（或代理 quad） | **无填充/无独立描边**，只参与海岸线 |
+| 1 | Terrain | 地图地形 tile、Scenery | 物体填充 + 统一轮廓（含山脊） |
+| 2 | Static | 无阵营静态设施/建筑 | 物体填充 + 统一轮廓 |
+| 3–5 | Building F/E/N | 阵营建筑、机场设施 | 物体填充 + 统一轮廓 |
+| 6–8 | Unit F/E/N | 空中/海上/地面机动单位 | 物体填充 + 统一轮廓 |
+| 9 | Water | 水面 mesh（或代理 quad） | **无填充/无独立描边**，只参与海岸线 |
 
 - 值以 `index / 255` 写入 R8，点采样；shader 侧 `round(r * 255)` 还原。
 - R8 不支持时回退 ARGB32，逻辑不变。
 - `VisrCategory` 与 `Composite.shader` 的 `CAT_*` 常量必须同步修改。
-- 最简版里 1–4 共用同一套颜色/线宽/强度；保留分类只是为了：
-  - `SampleSolidRing` 用“邻居通道不同”保住建筑/单位与地形的接缝（底边）；
-  - 天空侧描边时找出是哪个实体。
+- 最简版里 1–8 共用同一套颜色/线宽/强度；保留分类只是为了区分 mask 边界：
+  - `SampleSolidRing` 只比较“邻居通道是否不同”，**不再用深度跳变兜底**；
+  - 地形/建筑/单位/静态设施互不相同，因此它们的交界都始终有轮廓；
+  - 同类对象（例如两辆同阵营坦克）在 mask 中同值，会合并为一个轮廓——
+    这是 mask 边界法的固有限制，需要逐对象 ID 才能拆开。
 - 水面通道不填充、不描边，只用于找陆地/水面交界。
 
 ## 5. 合成数学
@@ -140,15 +144,17 @@ fill = sky        ? SkyFill * SkyFillStrength
 
 | 中心 | 条件 | 结果 |
 | --- | --- | --- |
-| 水 | 邻居是地形且深度接近 | 海岸线 |
-| 水 | 邻居是地形且在地形前方 | 地形轮廓 |
+| 水 | 邻居是 Terrain/Static 且深度接近 | 海岸线 |
+| 水 | 邻居是 Terrain/Static 且在近处 | 地形/设施轮廓 |
 | 地形 | 邻居是天空 | 地形轮廓（山脊/天际线） |
 | 地形 | 邻居是水 | 海岸线（不画地形线） |
 | 地形 | 邻居也是地形且有凸起 | 内部山脊轮廓（固定灵敏度 0.025） |
-| 建筑/单位 | 邻居通道不同或深度跳变 | 统一轮廓（含底边） |
+| 建筑/单位/静态设施 | 邻居通道不同 | 统一轮廓（含底边） |
 | 天空 | 邻居是实体 | 在天空侧补统一轮廓 |
 | 其他 | — | 无 |
 
+- 建筑/单位/静态设施的轮廓**只来自 mask 通道边界**，不会因为深度跳变不足而消失。
+- 同类对象相邻时 mask 同值，不画接缝；见 §4 的固有限制。
 - 建筑/单位底部与地形相接时通道不同 → 完整底边；顶部接天空 → 同样出线。
 - 海岸线在“陆地侧 + 水侧”各画一次，形成跨边界的一条线；水面本身没有填充。
 
@@ -190,19 +196,20 @@ color *= centerLimitMask(uv)
 
 `LevelInfo.LoadedMapSettings` 变化时扫描一次 `map.GetComponentsInChildren<MeshRenderer>(true)`：
 
-- 地形：`MeshCollider.sharedMaterial == GameAssets.i.terrainMaterial`（同旧原型，已验证 369 tiles）。
-- 静态设施：`layer == PhysicsLayers.Statics`、父级有 `Collider`、包围盒半径 ≥ `VisrTuning.MinPropSize`、
-  不在 `Unit` 之下。
+- 地形：`MeshCollider.sharedMaterial == GameAssets.i.terrainMaterial`（同旧原型，已验证 369 tiles）→ `Terrain`。
+- 静态设施/建筑：`layer` 允许、父级有 `Collider`、包围盒半径 ≥ `VisrTuning.MinPropSize`、
+  不在 `Unit` 之下；属于机场的 → `Building F/E/N`，其余 → `Static`。
 - 跳过 Water 层与水面 shader；跳过没有 mesh/material 的 renderer。
 
 ### 6.2 单位
 
 每 0.25s（4Hz）遍历 `UnitRegistry.allUnits`：
 
-- 跳过 `disabled`、非激活、`Scenery/Container/Observer/PilotDismounted`。
-- 类型 → 通道：`Building`、`Aircraft`、`Missile`、`Ship`、`GroundVehicle`。
+- 跳过 `disabled`、非激活、`Container/Observer/PilotDismounted`；`Scenery` 归 `Terrain`。
+- 类型 → 通道：`Building` → `Building F/E/N`；
+  `Aircraft` / `Missile` / `Ship` / `GroundVehicle` → `Unit F/E/N`。
 - 阵营：`GameManager.GetLocalHQ` 的 `faction` vs `unit.NetworkHQ.faction`；
-  HQ/faction 为空 → Neutral。
+  HQ/faction 为空 → 对应的 Neutral 通道（仍是实体，不会并入地形）。
 - renderer 缓存：`unit.transform` + `unit.partLookup` 的 `GetComponentsInChildren<Renderer>`，
   只保留 `MeshRenderer`/`SkinnedMeshRenderer`，每个 submesh 用 `SolidClassifier` 过滤一次。
 - `partLookup.Count` 变化时重建该单位的部件缓存（部件分离/销毁）。
@@ -249,8 +256,10 @@ color *= centerLimitMask(uv)
    天空填充会失效。当前假设它们位于透明队列/天空盒；需要测试场景 1/2 验证。
 2. **opaque 队列里伪装的透明材质**会写 VISR 深度（`DrawRenderers` 无法逐材质过滤）。
    若发现玻璃/灯牌遮挡轮廓，需要改为自有 occluder 列表或运行时材质队列修正。
-3. **同通道相邻物体合并轮廓**：两栋同为敌方的建筑贴在一起时，只画外轮廓，不画接缝。
-   这是 mask 边界法的固有限制；网格合并的地图建筑同理。
+3. **同通道相邻物体合并轮廓**：mask 只编码“类别”，不编码“对象 ID”。
+   两辆同阵营坦克、两栋同为 Static 的建筑贴在一起时只画外轮廓，不画接缝；
+   这是 mask 边界法的固有限制。轮廓本身**不再依赖深度跳变**，
+   因此不会再出现“深度接近时整条轮廓消失”的闪烁。
 4. **LOD**：静态扫描包含所有 LOD 级别；mask 可能重复绘制同一物体的多个 LOD，
    视觉上形状一致但增加 GPU 开销。若城市掉帧，优先加 LOD 去重。
 5. **合并网格**：地图上合并的整片城市网格无法拆成单栋，只能得到合并轮廓。
@@ -259,3 +268,6 @@ color *= centerLimitMask(uv)
    非对称投影或全景相机；正交相机会退化为屏幕中心圆形范围。
 8. **噪点是加法**：只能提亮，不能压暗；在明亮天空上不如暗处明显。
 9. **噪点按屏幕像素生成**：分辨率变化时颗粒大小会变化；30 Hz 刷新在极高刷新率下仍算颗粒动画。
+10. **要拆开同类对象需要逐对象 ID**：当前 R8 mask 只存 0–9 的类别；
+    如果后续需要“两辆同阵营坦克各自独立描边”，需要扩展 mask（第二通道或逐对象 ID）
+    并放弃部分实例化合批。

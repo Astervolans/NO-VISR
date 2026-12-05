@@ -12,6 +12,7 @@ namespace NOVISR.Rendering
         internal static readonly int VisrMask = Shader.PropertyToID("_VisrMask");
         internal static readonly int VisrDepth = Shader.PropertyToID("_VisrDepth");
         internal static readonly int SkyDepth = Shader.PropertyToID("_SkyDepth");
+        internal static readonly int MaskSchema = Shader.PropertyToID("_MaskSchema");
 
         internal static readonly int OutlineColor = Shader.PropertyToID("_OutlineColor");
         internal static readonly int OutlineWidth = Shader.PropertyToID("_OutlineWidth");
