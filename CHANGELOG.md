@@ -3,6 +3,41 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.0 — 2026-12-05
+
+最简功能版。
+
+### 新增
+
+- **统一轮廓**：地形边缘、海岸线、单位/建筑轮廓共用一组
+  `Outline.Color / Width / Intensity`。
+- **两种填充**：`ObjectFill`（地形/建筑/单位内部）与 `SkyFill`，
+  删除地形/静态设施/海岸线的独立填充与配色。
+- **夜视仪风格噪点**：`4. Noise/Enabled`、`Strength`；30 Hz 动态颗粒，加法叠加。
+- **中心角度限制**：`5. Center limit/Enabled`、`Angle`；
+  以相机垂直 FOV + 宽高比把像素还原为视角方向，整个叠加层在锥角外平滑淡出。
+
+### 移除
+
+- 8 组独立阵营/工种配色与 Simple mode。
+- 地形山脊灵敏度/强度/开关、海岸线颜色/宽度/强度等独立配置。
+- `MaxDistance`、`MinAngularSize`、`IncludeMissiles`、`IncludeStatics`、
+  `MinPropSize`、`VerboseLogging` 配置项；固定值移入 `VisrTuning` 和 shader 常量。
+- `Log.Info` / 每 120 帧的 verbose 帧日志。
+
+### 保留
+
+- 透明材质剔除（`SolidClassifier`）与基于透明剔除结果生成的单一深度预通道。
+- 双 pass 管线、mask 二值边界轮廓、实例化批处理、水面海岸线来源、径向菜单/HUD。
+
+### 验证
+
+- `dotnet build`（Release）：0 警告 0 错误。
+- Unity batchmode：`novisr.shaders` 由 2022.3.62f2c1 构建，
+  日志中 Composite/Mask/Depth 的 vp/fp 均编译成功。
+- `dist/` 重新生成 DLL + bundle + `SHA256SUMS`。
+- 未部署、未启动游戏；视觉仍未验收。
+
 ## 0.1.1 — 2026-12-03
 
 - **健壮性**：mask pass 异常时先恢复相机 color/depth 目标，再记录错误，

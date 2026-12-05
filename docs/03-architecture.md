@@ -13,6 +13,10 @@
 4. **轮廓 = mask 边界**：不使用深度梯度生成建筑/单位轮廓；
    深度梯度不参与任何轮廓判定。
 5. **合成 = 加法**：`Blend One One`，不采样相机颜色，放在 `AfterRenderingPostProcessing`。
+6. **一套样式**：地形边缘、海岸线、单位/建筑轮廓共用同一个颜色/线宽/强度；
+   填充只有物体填充与天空填充两种。
+7. **可选效果不破坏基本层**：夜视噪点与中心角度限制都只作用于最终加法输出；
+   关闭时输出与最简行为一致。
 
 ## 2. 模块
 
@@ -23,7 +27,8 @@ src/NOVISR/
 ├── Plugin.cs                 BepInEx 入口：配置、状态、注册表、渲染器生命周期
 ├── Core/
 │   ├── VisrInfo.cs           GUID / 名称 / 版本 / bundle 文件名
-│   ├── VisrConfig.cs         全部 ConfigEntry
+│   ├── VisrConfig.cs         最简配置（总开关/统一轮廓/两种填充/噪点/中心角度）
+│   ├── VisrTuning.cs         最简版固定调参（距离/角尺寸/道具尺寸/羽化等）
 │   ├── VisrState.cs          VISR 开关（独立于夜视）
 │   ├── VisrCategory.cs       mask 通道枚举 + 判定扩展
 │   ├── Log.cs                日志门面
@@ -40,7 +45,7 @@ src/NOVISR/
 │   ├── FrameBatcher.cs       视锥/距离/角尺寸筛选 + 实例化批次
 │   ├── VisrTargets.cs        Depth / Mask RenderTexture
 │   ├── ShaderBundle.cs       AssetBundle 加载
-│   ├── Palette.cs            配置 -> 每通道最终颜色
+│   ├── Palette.cs            配置 -> 统一轮廓/两种填充的最终颜色
 │   └── ShaderIds.cs          PropertyToID 常量
 └── UI/
     ├── VisrController.cs     按键、输入门控、左上角 HUD
@@ -64,16 +69,14 @@ CameraStateManager.mainCamera (Base camera, VISR active)
 ├─ VisrMaskPass
 │    1. targets.Ensure(w, h)                // 全分辨率、非 MSAA
 │    2. depth.Clear(FAR=1e6, depth=1)
-│    3. context.DrawRenderers(cull, depthMaterial, opaque queue)
-│       ShaderTagId: UniversalForward / UniversalForwardOnly /
-│                    SRPDefaultUnlit / LightweightForward
+│    3. FrameBatcher.DrawDepth(depth)        // 只画 SolidClassifier 判定的实体
 │    4. mask.Clear(0) ; bind(mask.color, depth.depth)
-│    5. FrameBatcher.Draw(mask容量)          // 实例化 + DrawRenderer(skinned)
+│    5. FrameBatcher.Draw(mask)              // 实例化 + DrawRenderer(skinned)
 │    6. water.Draw(mask, Water)             // ZWrite On，最后画
 │    7. restore(cameraColor, cameraDepth)
 │
 └─ VisrCompositePass
-     material.SetTextures(mask, depth)；设置颜色/宽度/强度
+     material.SetTextures(mask, depth)；设置统一轮廓/两种填充/噪点/中心角度
      cmd.DrawMesh(fullscreenQuad, additive material)
 ```
 
@@ -85,69 +88,101 @@ CameraStateManager.mainCamera (Base camera, VISR active)
 
 ### 3.2 深度预通道覆盖范围
 
-- 相机 `cullingMask` + 队列 `Geometry(2000) .. Transparent-1(2999)`。
+- 深度和 mask 来自**同一个** `FrameBatcher` 实体集合：`SolidClassifier` 判为 solid 的
+  submesh 才写深度；透明、粒子、水面等不进入深度。
+- `SolidClassifier` 的判定：队列在 `Geometry(2000)..Transparent-1(2999)`、
+  `RenderType` 不含 transparent/overlay、shader/材质名不含透明标记、
+  `_Surface/_Mode/_ZWrite/_DstBlend/_SrcBlend` 与透明关键字检查通过。
   **Background(1000) 被排除**：星空/天空穹顶/太阳精灵通常在该队列，
   如果把它们写进深度，整片天空都会被判定为实体。
-- 四个 `ShaderTagId` 覆盖 URP 的 forward/only/unlit/legacy pass。
 - 材质使用 `Hidden/NOVISR/Depth`：`Cull Off`、`ZWrite On`、颜色 = `-viewPos.z`（线性米）。
 - 不使用 MSAA（RT `antiAliasing = 1`），避免 URP 深度纹理的 MSAA/解析问题。
 
-如果某个不透明渲染器没有这四个 tag 中的任何一个，它不会写 VISR 深度，
-从而不会遮挡 VISR——这是已知边界，见 §8。
+如果某个不透明渲染器没有被 `TargetRegistry` 收录（没有 mesh、层级被跳过等），
+它不会写 VISR 深度，从而不会遮挡 VISR——这是已知边界，见 §8。
 
 ## 4. Mask 通道
 
-| 值 | 通道 | 来源 | 填充 | 描边 |
-| ---: | --- | --- | --- | --- |
-| 0 | None | 无 | 天空填充（仅 depth == FAR） | 邻接实体的天空侧 |
-| 1 | Terrain | 地图地形 tile | Terrain Fill | 地形/天空边界 |
-| 2 | Static | Statics 层静态设施 | Static Fill | 设施/天空边界 |
-| 3–5 | Building F/E/N | `Building` 单位，按阵营 | Building Fill | 与任何不同通道相邻 |
-| 6–7 | Air F/E | `Aircraft`（可选 `Missile`） | Unit Fill | 同上 |
-| 8–9 | Sea F/E | `Ship` | Unit Fill | 同上 |
-| 10–11 | Ground F/E | `GroundVehicle` | Unit Fill | 同上 |
-| 12 | UnitNeutral | 无阵营的空中/海上/地面单位 | Unit Fill | 同上 |
-| 13 | Water | 水面 mesh（或代理 quad） | **无** | **无**（只参与海岸线） |
+```text
+0 None / 1 Terrain / 2 Friendly / 3 Enemy / 4 Neutral / 5 Water
+```
+
+| 值 | 通道 | 来源 | 最简版样式 |
+| ---: | --- | --- | --- |
+| 0 | None | 无几何 | 天空填充；邻接实体时在天空侧补线 |
+| 1 | Terrain | 地图地形 tile、无阵营静态设施 | 物体填充 + 统一轮廓（含山脊） |
+| 2 | Friendly | 友方建筑/空中/海上/地面单位 | 物体填充 + 统一轮廓 |
+| 3 | Enemy | 敌方建筑/空中/海上/地面单位 | 物体填充 + 统一轮廓 |
+| 4 | Neutral | 无阵营建筑/单位 | 物体填充 + 统一轮廓 |
+| 5 | Water | 水面 mesh（或代理 quad） | **无填充/无独立描边**，只参与海岸线 |
 
 - 值以 `index / 255` 写入 R8，点采样；shader 侧 `round(r * 255)` 还原。
 - R8 不支持时回退 ARGB32，逻辑不变。
 - `VisrCategory` 与 `Composite.shader` 的 `CAT_*` 常量必须同步修改。
+- 最简版里 1–4 共用同一套颜色/线宽/强度；保留分类只是为了：
+  - `SampleSolidRing` 用“邻居通道不同”保住建筑/单位与地形的接缝（底边）；
+  - 天空侧描边时找出是哪个实体。
+- 水面通道不填充、不描边，只用于找陆地/水面交界。
 
 ## 5. 合成数学
 
 设 `c = Mask(uv)`，`d = Depth(uv)`，`sky = c == 0 && d > SkyDepth`。
 
-**填充**
+**填充（只有两种）**
 
 ```text
-fill = sky              ? SkyFill * SkyFillStrength
-     : c is solid       ? FillColor(c) * FillStrength(c)
-     : 0                                  // 水、树木等非目标实体不填充
+fill = sky        ? SkyFill * SkyFillStrength
+     : c is solid ? ObjectFill * ObjectFillStrength
+     : 0                                  // 水不填充
 ```
 
-**轮廓**（8 邻域，半径 `Width` 像素）
+**轮廓**（8 邻域，半径 `Outline.Width` 像素）
 
 | 中心 | 条件 | 结果 |
 | --- | --- | --- |
-| 水 | 邻居是 Terrain/Static | 海岸线 |
-| Terrain | 邻居是天空 | 地形颜色描边 |
-| Terrain | 邻居是水 | 海岸线（不画地形线） |
-| Static | 邻居是天空 / 不同通道 | 设施颜色描边（含底边） |
-| Static | 邻居是水 | 海岸线 |
-| Building/Unit | 邻居通道 != 中心通道 | 中心颜色描边 |
-| 天空 | 邻居是实体（Terrain/Static/Building/Unit） | 用邻居颜色描边（把线加宽到天空侧） |
+| 水 | 邻居是地形且深度接近 | 海岸线 |
+| 水 | 邻居是地形且在地形前方 | 地形轮廓 |
+| 地形 | 邻居是天空 | 地形轮廓（山脊/天际线） |
+| 地形 | 邻居是水 | 海岸线（不画地形线） |
+| 地形 | 邻居也是地形且有凸起 | 内部山脊轮廓（固定灵敏度 0.025） |
+| 建筑/单位 | 邻居通道不同或深度跳变 | 统一轮廓（含底边） |
+| 天空 | 邻居是实体 | 在天空侧补统一轮廓 |
 | 其他 | — | 无 |
 
-- 建筑/单位底部与地形相接时，中心是 Building、邻居是 Terrain，通道不同 → 完整底边。
-- 建筑顶部与天空相接时，中心是 Building、邻居是 None → 同样出线。
-- 因此上/下/左/右完整，不再依赖深度阈值。
-- 海岸线在“陆地侧 + 水侧”各画一次，形成跨边界的一条线；水面本身没有 fill。
+- 建筑/单位底部与地形相接时通道不同 → 完整底边；顶部接天空 → 同样出线。
+- 海岸线在“陆地侧 + 水侧”各画一次，形成跨边界的一条线；水面本身没有填充。
 
 **输出**
 
 ```text
-color = fill + OutlineColor(cat) * Intensity + CoastColor * CoastStrength * Intensity
+color = fill
+      + OutlineColor * OutlineIntensity * (outline + ridge * 0.85)
+      + OutlineColor * OutlineIntensity * coast
+color += noise(uv) * NoiseEnabled * NoiseStrength * 0.10
+color *= centerLimitMask(uv)
 ```
+
+### 5.1 夜视噪点
+
+- 每个 mask 像素一个颗粒：`hash(floor(uv * _VisrMask_TexelSize.zw) + frameSeed)`。
+- 时间由 CPU 按 30 Hz 量化（`VisrTuning.NoiseFrameRate`），避免跟随高刷新率闪烁过快。
+- `n * n` 让大部分颗粒偏暗、少量亮斑，接近传感器噪声。
+- 噪点是加法叠加，只提亮；强度 0 或关闭时完全不影响输出。
+
+### 5.2 中心角度限制
+
+- CPU 每帧传入：垂直半 FOV 的正切、渲染目标宽高比、半锥角（弧度）、羽化（固定 6°）。
+- shader 把像素 NDC 还原为视空间方向：
+
+  ```text
+  dir = float2(ndc.x * aspect, ndc.y) * tanHalfFovY
+  angle = atan(length(dir))
+  mask = 1 - smoothstep(max(0.002, halfAngle - feather), halfAngle, angle)
+  ```
+
+- 圆锥绕视线前方旋转对称，因此 UV 的 V 翻转不影响结果。
+- 整个叠加层（填充、轮廓、海岸线、噪点）都乘以该 mask；角度 180° 时 mask 恒为 1。
+
 
 ## 6. 目标分类
 
@@ -156,7 +191,7 @@ color = fill + OutlineColor(cat) * Intensity + CoastColor * CoastStrength * Inte
 `LevelInfo.LoadedMapSettings` 变化时扫描一次 `map.GetComponentsInChildren<MeshRenderer>(true)`：
 
 - 地形：`MeshCollider.sharedMaterial == GameAssets.i.terrainMaterial`（同旧原型，已验证 369 tiles）。
-- 静态设施：`layer == PhysicsLayers.Statics`、父级有 `Collider`、包围盒半径 ≥ `MinPropSize`、
+- 静态设施：`layer == PhysicsLayers.Statics`、父级有 `Collider`、包围盒半径 ≥ `VisrTuning.MinPropSize`、
   不在 `Unit` 之下。
 - 跳过 Water 层与水面 shader；跳过没有 mesh/material 的 renderer。
 
@@ -165,7 +200,7 @@ color = fill + OutlineColor(cat) * Intensity + CoastColor * CoastStrength * Inte
 每 0.25s（4Hz）遍历 `UnitRegistry.allUnits`：
 
 - 跳过 `disabled`、非激活、`Scenery/Container/Observer/PilotDismounted`。
-- 类型 → 通道：`Building`、`Aircraft`、`Missile`（可关）、`Ship`、`GroundVehicle`。
+- 类型 → 通道：`Building`、`Aircraft`、`Missile`、`Ship`、`GroundVehicle`。
 - 阵营：`GameManager.GetLocalHQ` 的 `faction` vs `unit.NetworkHQ.faction`；
   HQ/faction 为空 → Neutral。
 - renderer 缓存：`unit.transform` + `unit.partLookup` 的 `GetComponentsInChildren<Renderer>`，
@@ -179,8 +214,8 @@ color = fill + OutlineColor(cat) * Intensity + CoastColor * CoastStrength * Inte
 - `(camera.cullingMask & (1 << layer)) != 0`，与深度预通道一致；
   座舱专用层/HUD 层不会在外部视角被错误描边。
 - `GeometryUtility.TestPlanesAABB(frustum, bounds)`
-- 距离：非地形 > `MaxDistance` 跳过；地形不设距离上限（山脊要一直可见）。
-- 角尺寸：`radius / distance < MinAngularSize` 跳过（城市性能）。
+- 距离：非地形 > `VisrTuning.MaxTargetDistance` 跳过；地形不设距离上限（山脊要一直可见）。
+- 角尺寸：`radius / distance < VisrTuning.MinAngularSize` 跳过（城市性能）。
 
 ## 7. 性能
 
@@ -220,3 +255,7 @@ color = fill + OutlineColor(cat) * Intensity + CoastColor * CoastStrength * Inte
    视觉上形状一致但增加 GPU 开销。若城市掉帧，优先加 LOD 去重。
 5. **合并网格**：地图上合并的整片城市网格无法拆成单栋，只能得到合并轮廓。
 6. **相机深度不使用**：因此水下、后处理深度相关特性不参与 VISR；这也是 MSAA 问题的规避手段。
+7. **中心角度限制是透视近似**：按相机垂直 FOV + 宽高比重建方向，不处理镜头位移、
+   非对称投影或全景相机；正交相机会退化为屏幕中心圆形范围。
+8. **噪点是加法**：只能提亮，不能压暗；在明亮天空上不如暗处明显。
+9. **噪点按屏幕像素生成**：分辨率变化时颗粒大小会变化；30 Hz 刷新在极高刷新率下仍算颗粒动画。

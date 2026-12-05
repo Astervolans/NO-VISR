@@ -21,7 +21,7 @@ Copy-Item dist\NOVISR.dll, dist\novisr.shaders $dst -Force
 启动游戏后检查 `BepInEx/LogOutput.log`：
 
 ```text
-[Info   :   BepInEx] Loading [NO-VISR 0.1.1]
+[Info   :   BepInEx] Loading [NO-VISR 0.2.0]
 [Info   :NO-VISR] VISR shaders loaded from ...\novisr.shaders.
 [Info   :NO-VISR] VISR renderer ready.
 [Info   :NO-VISR] Static scan '...': N terrain, M props; ...
@@ -63,22 +63,27 @@ testshots/2026-12-03/
 
 - [ ] 地形：山脊/地形与天空的交界连续、完整；**没有**等高线或网格线；没有断裂。
 - [ ] 建筑：上、下、左、右都有轮廓；不是只有顶部。
-- [ ] 建筑：友方、敌方、中立都处理；地图元素建筑不是唯一被处理的。
-- [ ] 单位：空中/海上/地面都有轮廓 + 内部填充。
-- [ ] 地面：有低强度增亮，不是只有线。
-- [ ] 天空：有蓝色填充。
+- [ ] 建筑：友方、敌方、中立都处理；共用同一套轮廓颜色/线宽。
+- [ ] 单位：空中/海上/地面都有轮廓 + 物体填充。
+- [ ] 地形：有物体填充，不是只有线。
+- [ ] 天空：有独立填充。
+- [ ] 轮廓：地形边缘、海岸线、单位/建筑使用同一个 `2. Outline/Color`。
 - [ ] 海岸线：只有陆地与水面交界的一条线；海面不发光；水下地形不被点亮。
 - [ ] 云雾/烟雾/透明特效**不遮挡**轮廓。
 - [ ] 模型/建筑/地形**正常遮挡**轮廓。
-- [ ] 透明灯光贴图、玻璃、透明特效不被填充/描边，也不遮挡 VISR。
+- [ ] 透明灯光贴图、玻璃、透明特效不被填充/描边，也不遮挡 VISR（透明剔除始终启用）。
 - [ ] VISR 单独开、和夜视同时开都正确；同时开时 VISR 不被绿色滤镜改色。
+- [ ] 噪点关闭时画面与最简版一致；开启后只有 VISR 叠加层出现颗粒。
+- [ ] 中心角度限制关闭时全屏；开启 60°/90°/180° 时可见范围随角度变化，边缘平滑。
+- [ ] 中心角度限制开启后，噪点同样被限制在锥角内。
 
 ### 交互
 
 - [ ] `V` 可切换；改键后生效。
 - [ ] 主径向菜单有 `VISR` 项，可切换。
 - [ ] 左上角有 `VISR` 指示；`ShowHud=false` 时消失。
-- [ ] F1 配置界面能看到所有配置并实时生效。
+- [ ] F1 配置界面能看到 5 组最简配置并实时生效。
+- [ ] 旧版 cfg 升级后，新配置能正常生成（旧键不再读取）。
 
 ### 性能
 
@@ -91,7 +96,7 @@ testshots/2026-12-03/
 
 - [ ] 无 `NullReferenceException`、`ArgumentException`、`Shader property not found`。
 - [ ] 没有每帧刷屏的错误。
-- [ ] `VerboseLogging=true` 时批次数合理（城市 < 1000 批，视具体地图）。
+- [ ] 首帧日志里的 visible/parts/batches 数量合理（城市 < 1000 批，视具体地图）。
 
 ## 4. 视觉基线标签
 
@@ -129,6 +134,9 @@ git checkout visual/NNNN
 | 海面整片发亮 | `Water` 通道是否被填了颜色；检查 `Palette`/shader 的 water 分支 |
 | 水下地形发亮 | 水面没有写进 mask；`WaterSource` 是否解析成功 |
 | 透明物遮挡轮廓 | 该材质是否在 opaque 队列；`SolidClassifier` 是否判为 solid |
+| 轮廓颜色不对/分工种失效 | 是否误装了旧版 DLL 或旧 bundle；最简版所有轮廓共用一个 `OutlineColor` |
 | 轮廓发绿/被夜视染色 | 合成是否在 `AfterRenderingPostProcessing`；是否误采样相机颜色 |
-| 城市掉帧 | 批次数、LOD 重复、`MinAngularSize`、`MaxDistance` |
+| 噪点不出现 | `4. Noise/Enabled`；`Strength` 是否为 0；是否在 VISR 激活且 HasAnyTargets |
+| 中心限制无效/全黑 | `5. Center limit/Angle`；相机 FOV 是否异常；shader 是否收到 `_CenterLimit*` |
+| 城市掉帧 | 批次数、LOD 重复；可调 `VisrTuning.MaxTargetDistance` / `MinAngularSize` 后重编译 |
 | 黑洞/重复渲染 | 是否出现两套深度来源；检查是否还有旧 NOBNV 同时加载 |

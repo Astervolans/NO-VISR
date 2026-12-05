@@ -3,13 +3,19 @@ Shader "Hidden/NOVISR/Composite"
     // Additive full-screen VISR composite. Runs at AfterRenderingPostProcessing
     // so night-vision colour grading, exposure and bloom cannot tint it.
     //
+    // The minimal build draws exactly one outline style (terrain edges,
+    // coastlines and unit/building silhouettes) and exactly two fills:
+    // object fill and sky fill.
+    //
     // Inputs:
     //   _VisrMask  : R8 category mask (VisrCategory / 255), point sampled.
     //   _VisrDepth : RFloat linear eye depth from the VISR prepass.
     //
-    // The mask boundary produces complete silhouettes in every direction
-    // (left/right/top/bottom of buildings and units) because it is a binary
-    // coverage test, not a depth-gradient test.
+    // Optional extras:
+    //   _Noise*       : animated night-vision style grain.
+    //   _CenterLimit* : soft cone around the view centre. The whole overlay
+    //                   (fills, outlines, coastline and grain) fades to zero
+    //                   outside the configured half-angle.
 
     Properties
     {
@@ -17,39 +23,24 @@ Shader "Hidden/NOVISR/Composite"
         _VisrDepth ("Depth", 2D) = "black" {}
         _SkyDepth ("Sky depth threshold", Float) = 500000
 
-        _TerrainOutline ("Terrain outline", Color) = (0.35, 1.0, 0.65, 1)
-        _TerrainFill ("Terrain fill", Color) = (0.10, 0.45, 0.25, 1)
-        _TerrainFillStrength ("Terrain fill strength", Float) = 0.12
-        _TerrainWidth ("Terrain outline width", Float) = 1.2
-        _TerrainIntensity ("Terrain outline intensity", Float) = 1.0
-        _TerrainRidgeEnabled ("Terrain internal ridges", Float) = 1.0
-        _TerrainRidgeSensitivity ("Terrain ridge sensitivity", Float) = 0.025
-        _TerrainRidgeIntensity ("Terrain ridge intensity", Float) = 0.85
+        _OutlineColor ("Unified outline colour", Color) = (0.30, 0.90, 1.0, 1)
+        _OutlineWidth ("Unified outline width", Float) = 1.5
+        _OutlineIntensity ("Unified outline intensity", Float) = 1.1
 
-        _FriendlyOutline ("Friendly outline", Color) = (0.30, 0.90, 1.0, 1)
-        _FriendlyFill ("Friendly fill", Color) = (0.06, 0.28, 0.45, 1)
-        _FriendlyFillStrength ("Friendly fill strength", Float) = 0.20
-        _FriendlyWidth ("Friendly outline width", Float) = 1.5
-        _FriendlyIntensity ("Friendly outline intensity", Float) = 1.2
-
-        _EnemyOutline ("Enemy outline", Color) = (1.0, 0.35, 0.18, 1)
-        _EnemyFill ("Enemy fill", Color) = (0.42, 0.08, 0.03, 1)
-        _EnemyFillStrength ("Enemy fill strength", Float) = 0.20
-        _EnemyWidth ("Enemy outline width", Float) = 1.5
-        _EnemyIntensity ("Enemy outline intensity", Float) = 1.2
-
-        _NeutralOutline ("Neutral outline", Color) = (0.80, 0.85, 0.90, 1)
-        _NeutralFill ("Neutral fill", Color) = (0.22, 0.25, 0.28, 1)
-        _NeutralFillStrength ("Neutral fill strength", Float) = 0.15
-        _NeutralWidth ("Neutral outline width", Float) = 1.2
-        _NeutralIntensity ("Neutral outline intensity", Float) = 1.0
-
-        _SkyFill ("Sky fill", Color) = (0.05, 0.16, 0.52, 1)
+        _ObjectFill ("Object fill colour", Color) = (0.06, 0.28, 0.45, 1)
+        _ObjectFillStrength ("Object fill strength", Float) = 0.18
+        _SkyFill ("Sky fill colour", Color) = (0.05, 0.16, 0.52, 1)
         _SkyFillStrength ("Sky fill strength", Float) = 0.16
 
-        _CoastColor ("Coastline", Color) = (0.30, 0.95, 1.0, 1)
-        _CoastWidth ("Coastline width", Float) = 1.2
-        _CoastStrength ("Coastline intensity", Float) = 1.0
+        _NoiseEnabled ("Noise enabled", Float) = 0
+        _NoiseStrength ("Noise strength", Float) = 0.35
+        _NoiseTime ("Noise time", Float) = 0
+
+        _CenterLimitEnabled ("Center limit enabled", Float) = 0
+        _CenterLimitHalfAngle ("Center limit half angle (radians)", Float) = 0.785398
+        _CenterLimitFeather ("Center limit feather (radians)", Float) = 0.10472
+        _CenterLimitTanHalfFovY ("Center limit tan half FOV Y", Float) = 1
+        _CenterLimitAspect ("Center limit aspect", Float) = 1.7778
     }
 
     SubShader
@@ -77,39 +68,24 @@ Shader "Hidden/NOVISR/Composite"
 
             float _SkyDepth;
 
-            float4 _TerrainOutline;
-            float4 _TerrainFill;
-            float _TerrainFillStrength;
-            float _TerrainWidth;
-            float _TerrainIntensity;
-            float _TerrainRidgeEnabled;
-            float _TerrainRidgeSensitivity;
-            float _TerrainRidgeIntensity;
+            float4 _OutlineColor;
+            float _OutlineWidth;
+            float _OutlineIntensity;
 
-            float4 _FriendlyOutline;
-            float4 _FriendlyFill;
-            float _FriendlyFillStrength;
-            float _FriendlyWidth;
-            float _FriendlyIntensity;
-
-            float4 _EnemyOutline;
-            float4 _EnemyFill;
-            float _EnemyFillStrength;
-            float _EnemyWidth;
-            float _EnemyIntensity;
-
-            float4 _NeutralOutline;
-            float4 _NeutralFill;
-            float _NeutralFillStrength;
-            float _NeutralWidth;
-            float _NeutralIntensity;
-
+            float4 _ObjectFill;
+            float _ObjectFillStrength;
             float4 _SkyFill;
             float _SkyFillStrength;
 
-            float4 _CoastColor;
-            float _CoastWidth;
-            float _CoastStrength;
+            float _NoiseEnabled;
+            float _NoiseStrength;
+            float _NoiseTime;
+
+            float _CenterLimitEnabled;
+            float _CenterLimitHalfAngle;
+            float _CenterLimitFeather;
+            float _CenterLimitTanHalfFovY;
+            float _CenterLimitAspect;
 
             // Must match VisrCategory in C#.
             #define CAT_NONE 0
@@ -118,6 +94,11 @@ Shader "Hidden/NOVISR/Composite"
             #define CAT_ENEMY 3
             #define CAT_NEUTRAL 4
             #define CAT_WATER 5
+
+            // Fixed internal tuning (was user-facing in the full build).
+            #define RIDGE_SENSITIVITY 0.025
+            #define RIDGE_INTENSITY 0.85
+            #define NOISE_AMPLITUDE 0.10
 
             struct appdata
             {
@@ -149,11 +130,6 @@ Shader "Hidden/NOVISR/Composite"
                 return tex2D(_VisrDepth, uv).r;
             }
 
-            bool IsLandCat(int c)
-            {
-                return c == CAT_TERRAIN;
-            }
-
             bool IsSolidCat(int c)
             {
                 return c != CAT_NONE && c != CAT_WATER;
@@ -165,50 +141,9 @@ Shader "Hidden/NOVISR/Composite"
                 return abs(dA - dB) <= limit;
             }
 
-            float3 OutlineColorOf(int c)
+            float OutlineWidthPx()
             {
-                if (c == CAT_TERRAIN) return _TerrainOutline.rgb;
-                if (c == CAT_FRIENDLY) return _FriendlyOutline.rgb;
-                if (c == CAT_ENEMY) return _EnemyOutline.rgb;
-                if (c == CAT_NEUTRAL) return _NeutralOutline.rgb;
-                return float3(0.0, 0.0, 0.0);
-            }
-
-            float OutlineWidthOf(int c)
-            {
-                if (c == CAT_TERRAIN) return max(_TerrainWidth, 0.5);
-                if (c == CAT_FRIENDLY) return max(_FriendlyWidth, 0.5);
-                if (c == CAT_ENEMY) return max(_EnemyWidth, 0.5);
-                if (c == CAT_NEUTRAL) return max(_NeutralWidth, 0.5);
-                if (c == CAT_WATER) return max(_CoastWidth, 0.5);
-                return 0.5;
-            }
-
-            float OutlineIntensityOf(int c)
-            {
-                if (c == CAT_TERRAIN) return _TerrainIntensity;
-                if (c == CAT_FRIENDLY) return _FriendlyIntensity;
-                if (c == CAT_ENEMY) return _EnemyIntensity;
-                if (c == CAT_NEUTRAL) return _NeutralIntensity;
-                return 0.0;
-            }
-
-            float3 FillColorOf(int c)
-            {
-                if (c == CAT_TERRAIN) return _TerrainFill.rgb;
-                if (c == CAT_FRIENDLY) return _FriendlyFill.rgb;
-                if (c == CAT_ENEMY) return _EnemyFill.rgb;
-                if (c == CAT_NEUTRAL) return _NeutralFill.rgb;
-                return float3(0.0, 0.0, 0.0);
-            }
-
-            float FillStrengthOf(int c)
-            {
-                if (c == CAT_TERRAIN) return _TerrainFillStrength;
-                if (c == CAT_FRIENDLY) return _FriendlyFillStrength;
-                if (c == CAT_ENEMY) return _EnemyFillStrength;
-                if (c == CAT_NEUTRAL) return _NeutralFillStrength;
-                return 0.0;
+                return max(_OutlineWidth, 0.5);
             }
 
             static const float2 kOffsets[8] =
@@ -226,7 +161,7 @@ Shader "Hidden/NOVISR/Composite"
                 for (int k = 0; k < 8; k++)
                 {
                     int n = MaskAt(uv + kOffsets[k] * stepUV);
-                    if (IsSolidCat(n) && OutlineWidthOf(n) >= radius - 0.15)
+                    if (IsSolidCat(n) && OutlineWidthPx() >= radius - 0.15)
                     {
                         outline = 1.0;
                         outlineCat = n;
@@ -236,20 +171,10 @@ Shader "Hidden/NOVISR/Composite"
 
             void SampleSky(float2 uv, inout float outline, inout int outlineCat)
             {
-                float wT = max(_TerrainWidth, 0.5);
-                float wF = max(_FriendlyWidth, 0.5);
-                float wE = max(_EnemyWidth, 0.5);
-                float wN = max(_NeutralWidth, 0.5);
-
-                float maxW = max(max(wT, wN), max(wF, wE));
-                float minW = min(min(wT, wN), min(wF, wE));
-
-                if (maxW > 2.2)
-                    SampleSkyRing(uv, maxW * 0.5, outline, outlineCat);
-                else if (maxW - minW > 0.4)
-                    SampleSkyRing(uv, minW, outline, outlineCat);
-
-                SampleSkyRing(uv, maxW, outline, outlineCat);
+                float w = OutlineWidthPx();
+                if (w > 2.2)
+                    SampleSkyRing(uv, w * 0.5, outline, outlineCat);
+                SampleSkyRing(uv, w, outline, outlineCat);
             }
 
             void SampleWaterRing(float2 uv, float radius, float depth, inout float outline, inout int outlineCat, inout float coast)
@@ -287,7 +212,7 @@ Shader "Hidden/NOVISR/Composite"
                     float2(0.7071, -0.7071)
                 };
 
-                float sens = max(_TerrainRidgeSensitivity, 0.002);
+                float sens = RIDGE_SENSITIVITY;
                 float ridgeThresh = max(2.0, sqrt(max(depth, 1.0)) * (sens * 12.0) + depth * (sens * 0.25));
                 float ridgeScale = max(ridgeThresh * 0.4, 1.5);
 
@@ -334,7 +259,7 @@ Shader "Hidden/NOVISR/Composite"
                         }
                     }
 
-                    if (_TerrainRidgeEnabled > 0.5 && nA == CAT_TERRAIN && nB == CAT_TERRAIN)
+                    if (nA == CAT_TERRAIN && nB == CAT_TERRAIN)
                     {
                         // Second-difference convex ridge test: zero on tilted flat planes/runways,
                         // peaks strictly along mountain crests, cliffs and static structures over ground.
@@ -368,6 +293,42 @@ Shader "Hidden/NOVISR/Composite"
                 }
             }
 
+            float Hash21(float2 p)
+            {
+                p = frac(p * float2(123.34, 456.21));
+                p += dot(p, p + 45.32);
+                return frac(p.x * p.y);
+            }
+
+            float NoiseAt(float2 uv)
+            {
+                // One grain sample per mask pixel, reseeded at the configured
+                // 30 Hz rate by _NoiseTime. Squaring keeps most of the grain dark
+                // with occasional bright speckles, like sensor noise.
+                float2 pixel = floor(uv * _VisrMask_TexelSize.zw);
+                float n = Hash21(pixel + _NoiseTime * float2(17.13, 59.71));
+                return n * n;
+            }
+
+            float OverlayMask(float2 uv)
+            {
+                if (_CenterLimitEnabled < 0.5)
+                    return 1.0;
+
+                // Reconstruct the view-space direction of this pixel from the
+                // camera's vertical half-FOV and aspect, then measure its angle
+                // from the forward axis. UV may be V-flipped; the cone is
+                // rotationally symmetric, so that does not matter.
+                float2 ndc = uv * 2.0 - 1.0;
+                float2 view = float2(ndc.x * _CenterLimitAspect, ndc.y) * _CenterLimitTanHalfFovY;
+                float angle = atan(length(view));
+
+                float halfAngle = max(_CenterLimitHalfAngle, 0.01);
+                float feather = max(_CenterLimitFeather, 0.001);
+                float inner = max(0.002, halfAngle - feather);
+                return 1.0 - smoothstep(inner, halfAngle, angle);
+            }
+
             float4 frag(v2f i) : SV_Target
             {
                 float2 uv = i.uv;
@@ -380,7 +341,7 @@ Shader "Hidden/NOVISR/Composite"
                 if (centerSky)
                     color = _SkyFill.rgb * _SkyFillStrength;
                 else if (IsSolidCat(center))
-                    color = FillColorOf(center) * FillStrengthOf(center);
+                    color = _ObjectFill.rgb * _ObjectFillStrength;
 
                 float outline = 0.0;
                 float ridgeOutline = 0.0;
@@ -389,21 +350,21 @@ Shader "Hidden/NOVISR/Composite"
 
                 if (center == CAT_WATER)
                 {
-                    float wMax = max(max(_CoastWidth, _TerrainWidth), 0.5);
-                    if (wMax > 2.2)
-                        SampleWaterRing(uv, wMax * 0.5, depth, outline, outlineCat, coast);
-                    SampleWaterRing(uv, wMax, depth, outline, outlineCat, coast);
+                    float w = OutlineWidthPx();
+                    if (w > 2.2)
+                        SampleWaterRing(uv, w * 0.5, depth, outline, outlineCat, coast);
+                    SampleWaterRing(uv, w, depth, outline, outlineCat, coast);
                 }
                 else if (center == CAT_TERRAIN)
                 {
-                    float w = max(_TerrainWidth, 0.5);
+                    float w = OutlineWidthPx();
                     if (w > 2.2)
                         SampleTerrainRing(uv, w * 0.5, depth, outline, outlineCat, ridgeOutline, coast);
                     SampleTerrainRing(uv, w, depth, outline, outlineCat, ridgeOutline, coast);
                 }
-                else if (center != CAT_NONE)
+                else if (IsSolidCat(center))
                 {
-                    float w = OutlineWidthOf(center);
+                    float w = OutlineWidthPx();
                     if (w > 2.2)
                         SampleSolidRing(uv, w * 0.5, center, depth, outline, outlineCat);
                     SampleSolidRing(uv, w, center, depth, outline, outlineCat);
@@ -415,13 +376,18 @@ Shader "Hidden/NOVISR/Composite"
 
                 float finalOutline = outline;
                 if (outlineCat == CAT_TERRAIN)
-                    finalOutline = max(outline, ridgeOutline * _TerrainRidgeIntensity);
+                    finalOutline = max(outline, ridgeOutline * RIDGE_INTENSITY);
 
                 if (finalOutline > 0.0)
-                    color += OutlineColorOf(outlineCat) * OutlineIntensityOf(outlineCat) * finalOutline;
+                    color += _OutlineColor.rgb * _OutlineIntensity * finalOutline;
 
                 if (coast > 0.0)
-                    color += _CoastColor.rgb * _CoastStrength;
+                    color += _OutlineColor.rgb * _OutlineIntensity;
+
+                // Night-vision style grain, and the view-centre cone, both apply
+                // to the finished additive overlay.
+                color += NoiseAt(uv) * (_NoiseEnabled * _NoiseStrength * NOISE_AMPLITUDE);
+                color *= OverlayMask(uv);
 
                 return float4(color, 1.0);
             }

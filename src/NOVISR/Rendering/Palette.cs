@@ -4,70 +4,33 @@ using NOVISR.Core;
 namespace NOVISR.Rendering
 {
     /// <summary>
-    /// Resolved per-frame colours, widths and intensities for each VISR channel.
+    /// Resolved per-frame style for the minimal VISR overlay: one outline style
+    /// shared by terrain edges, coastlines and unit silhouettes, plus exactly
+    /// two fills (solid objects and sky).
     /// </summary>
     internal sealed class Palette
     {
-        private static readonly int CategoryCount = (int)VisrCategory.Count;
+        internal Color Outline;
+        internal float Width;
+        internal float Intensity;
 
-        internal readonly Color[] Outline = new Color[CategoryCount];
-        internal readonly Color[] Fill = new Color[CategoryCount];
-        internal readonly float[] FillStrength = new float[CategoryCount];
-        internal readonly float[] Width = new float[CategoryCount];
-        internal readonly float[] Intensity = new float[CategoryCount];
+        internal Color ObjectFill;
+        internal float ObjectFillStrength;
 
         internal Color SkyFill;
         internal float SkyFillStrength;
-        internal Color Coast;
-        internal float CoastWidth;
-        internal float CoastStrength;
 
         internal void Refresh(VisrConfig config)
         {
-            Set(VisrCategory.Terrain,
-                config.TerrainOutline.Value, config.TerrainWidth.Value, config.TerrainIntensity.Value,
-                config.TerrainFill.Value, config.TerrainFillStrength.Value);
+            Outline = ColorUtil.ToLinear(config.OutlineColor.Value);
+            Width = Mathf.Clamp(config.OutlineWidth.Value, 0.5f, 6f);
+            Intensity = Mathf.Max(0f, config.OutlineIntensity.Value);
 
-            Set(VisrCategory.Friendly,
-                config.FriendlyOutline.Value, config.FriendlyWidth.Value, config.FriendlyIntensity.Value,
-                config.FriendlyFill.Value, config.FriendlyFillStrength.Value);
+            ObjectFill = ToFillTint(config.ObjectFillColor.Value);
+            ObjectFillStrength = Mathf.Clamp01(config.ObjectFillStrength.Value);
 
-            Set(VisrCategory.Enemy,
-                config.EnemyOutline.Value, config.EnemyWidth.Value, config.EnemyIntensity.Value,
-                config.EnemyFill.Value, config.EnemyFillStrength.Value);
-
-            Set(VisrCategory.Neutral,
-                config.NeutralOutline.Value, config.NeutralWidth.Value, config.NeutralIntensity.Value,
-                config.NeutralFill.Value, config.NeutralFillStrength.Value);
-
-            // Water is deliberately inert for fill: it only feeds the coastline detector.
-            Outline[(int)VisrCategory.Water] = Color.black;
-            Fill[(int)VisrCategory.Water] = Color.black;
-            FillStrength[(int)VisrCategory.Water] = 0f;
-            Width[(int)VisrCategory.Water] = Mathf.Clamp(config.CoastWidth.Value, 0.5f, 6f);
-            Intensity[(int)VisrCategory.Water] = Mathf.Max(0f, config.CoastStrength.Value);
-
-            SkyFill = ToFillTint(config.SkyFill.Value);
+            SkyFill = ToFillTint(config.SkyFillColor.Value);
             SkyFillStrength = Mathf.Clamp01(config.SkyFillStrength.Value);
-            Coast = ColorUtil.ToLinear(config.CoastOutline.Value);
-            CoastWidth = Mathf.Clamp(config.CoastWidth.Value, 0.5f, 6f);
-            CoastStrength = Mathf.Max(0f, config.CoastStrength.Value);
-        }
-
-        private void Set(
-            VisrCategory category,
-            Color outline,
-            float width,
-            float intensity,
-            Color fill,
-            float fillStrength)
-        {
-            int index = (int)category;
-            Outline[index] = ColorUtil.ToLinear(outline);
-            Width[index] = Mathf.Clamp(width, 0.5f, 6f);
-            Intensity[index] = Mathf.Max(0f, intensity);
-            Fill[index] = ToFillTint(fill);
-            FillStrength[index] = Mathf.Clamp01(fillStrength);
         }
 
         private static Color ToFillTint(Color srgb)

@@ -31,9 +31,8 @@ namespace NOVISR
             Log.Source = Logger;
 
             Settings = new VisrConfig(base.Config);
-            Log.Config = Settings;
             State = new VisrState();
-            Registry = new TargetRegistry(Settings);
+            Registry = new TargetRegistry();
             Renderer = new VisrRenderer(Settings, State, Registry);
 
             _harmony = new Harmony(VisrInfo.Guid);

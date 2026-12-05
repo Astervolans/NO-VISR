@@ -31,7 +31,6 @@ namespace NOVISR.Targets
         private const float HiddenUnitScanInterval = 5.0f;
         private const float PostLoadVerifyDelay = 2.5f;
 
-        private readonly VisrConfig _config;
         private readonly SolidClassifier _classifier = new SolidClassifier();
 
         private readonly List<TargetEntry> _statics = new List<TargetEntry>(2048);
@@ -82,9 +81,8 @@ namespace NOVISR.Targets
 
         internal bool HasAnyTargets => _statics.Count > 0 || _units.Count > 0;
 
-        internal TargetRegistry(VisrConfig config)
+        internal TargetRegistry()
         {
-            _config = config;
         }
 
         internal void Tick(bool active, Camera camera)
@@ -189,7 +187,6 @@ namespace NOVISR.Targets
             {
                 MapName = "<none>";
                 MapSize = Vector2.zero;
-                Log.Info("No map settings loaded yet.");
                 return;
             }
 
@@ -253,7 +250,7 @@ namespace NOVISR.Targets
                 else
                 {
                     int layer = renderer.gameObject.layer;
-                    if (!_config.IncludeStatics.Value || !IsStaticLayer(layer))
+                    if (!IsStaticLayer(layer))
                     {
                         skippedLayers++;
                         continue;
@@ -270,7 +267,7 @@ namespace NOVISR.Targets
 
                     float selfExtent = EstimateExtentMagnitude(renderer);
                     groupRadius = ComputeStaticGroupRadius(renderer, selfExtent);
-                    if (Mathf.Max(selfExtent, groupRadius) < _config.MinPropSize.Value)
+                    if (Mathf.Max(selfExtent, groupRadius) < VisrTuning.MinPropSize)
                     {
                         skippedSmall++;
                         continue;
@@ -896,12 +893,6 @@ namespace NOVISR.Targets
                     }
                 }
             }
-
-            if (_config.VerboseLogging.Value && Time.frameCount % 120 == 0)
-            {
-                Log.Info(string.Format("Units refreshed: {0} groups, {1} renderer entries, local faction '{2}'.",
-                    _unitGroups.Count, _units.Count, _localFaction != null ? _localFaction.factionName : "none"));
-            }
         }
 
         private void ProcessUnitList(List<Unit> list)
@@ -981,12 +972,6 @@ namespace NOVISR.Targets
 
         private bool TryResolveCategory(Unit unit, out VisrCategory category)
         {
-            if (unit is Missile && !_config.IncludeMissiles.Value)
-            {
-                category = VisrCategory.None;
-                return false;
-            }
-
             if (unit is Scenery)
             {
                 category = VisrCategory.Terrain;
@@ -1086,7 +1071,7 @@ namespace NOVISR.Targets
             }
 
             float groupRadius = ComputeUnitGroupRadius(unit, _rendererList);
-            if (unit is Scenery && groupRadius < _config.MinPropSize.Value)
+            if (unit is Scenery && groupRadius < VisrTuning.MinPropSize)
             {
                 return new UnitGroup
                 {

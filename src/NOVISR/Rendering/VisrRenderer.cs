@@ -12,14 +12,15 @@ namespace NOVISR.Rendering
     ///
     /// Frame flow (base camera only):
     ///   1. AfterRenderingTransparents:
-    ///        - render a non-MSAA linear-eye-depth prepass of all opaque geometry
-    ///          from the camera's culling results;
-    ///        - render the VISR target set into an R8 category mask with depth
+    ///        - render a non-MSAA linear-eye-depth prepass of the classified solid
+    ///          target set;
+    ///        - render the same target set into an R8 category mask with depth
     ///          testing against that prepass;
-    ///        - draw the water surface into the mask (coastline source only).
+    ///        - draw the water surface into the mask and depth (coastline source only).
     ///   2. AfterRenderingPostProcessing:
-    ///        - additive full-screen composite that turns the mask + depth into
-    ///          silhouettes, category fills, sky fill and coastlines.
+    ///        - additive full-screen composite producing one unified outline,
+    ///          object fill, sky fill and coastlines, plus the optional
+    ///          night-vision grain and view-centre cone.
     ///
     /// Both steps use exactly one depth source and one classifier result, so a
     /// renderer can never be "solid in the mask but transparent in the depth".
@@ -27,7 +28,17 @@ namespace NOVISR.Rendering
     internal sealed class VisrRenderer : IDisposable
     {
         private const float FarSentinel = 1000000f;
-        private const float SkyDepthThreshold = 500000f;
+
+        private static readonly string[] RequiredCompositeProperties =
+        {
+            "_VisrMask", "_VisrDepth", "_SkyDepth",
+            "_OutlineColor", "_OutlineWidth", "_OutlineIntensity",
+            "_ObjectFill", "_ObjectFillStrength",
+            "_SkyFill", "_SkyFillStrength",
+            "_NoiseEnabled", "_NoiseStrength", "_NoiseTime",
+            "_CenterLimitEnabled", "_CenterLimitHalfAngle", "_CenterLimitFeather",
+            "_CenterLimitTanHalfFovY", "_CenterLimitAspect",
+        };
 
         private readonly VisrConfig _config;
         private readonly VisrState _state;
@@ -102,6 +113,13 @@ namespace NOVISR.Rendering
             }
 
             _compositeMaterial = NewMaterial(_bundle.CompositeShader, "NOVISR Composite");
+            if (!ValidateCompositeMaterial())
+            {
+                Log.Error("VISR composite shader does not match this DLL. Rebuild unity/Build/novisr.shaders with tools/build-shaders.ps1.");
+                _ready = false;
+                return;
+            }
+
             _fullscreenQuad = CreateFullscreenQuad(flipV: false);
             _fullscreenQuadFlipped = CreateFullscreenQuad(flipV: true);
 
@@ -119,6 +137,22 @@ namespace NOVISR.Rendering
                 name = name,
                 hideFlags = HideFlags.DontSave,
             };
+        }
+
+        private bool ValidateCompositeMaterial()
+        {
+            bool valid = true;
+            for (int i = 0; i < RequiredCompositeProperties.Length; i++)
+            {
+                string property = RequiredCompositeProperties[i];
+                if (_compositeMaterial.HasProperty(property))
+                    continue;
+
+                valid = false;
+                Log.Error("VISR composite shader is missing property '" + property + "'.");
+            }
+
+            return valid;
         }
 
         private static Mesh CreateFullscreenQuad(bool flipV)
@@ -262,7 +296,7 @@ namespace NOVISR.Rendering
                 }
 
                 _palette.Refresh(_config);
-                _batcher.Build(_registry, camera, GetCockpitHiddenUnit(), _config);
+                _batcher.Build(_registry, camera, GetCockpitHiddenUnit());
                 _maskYFlipped = renderingData.cameraData.IsCameraProjectionMatrixFlipped();
 
                 CommandBuffer cmd = CommandBufferPool.Get("NOVISR Mask");
@@ -282,14 +316,6 @@ namespace NOVISR.Rendering
                     _loggedFirstFrame = true;
                     Log.Always(string.Format(
                         "VISR first mask: visible={0}, parts={1}, batches={2}, direct={3}, rt={4}x{5}, map='{6}'.",
-                        _batcher.VisibleCount, _batcher.DrawnPartCount, _batcher.ActiveBatchCount,
-                        _batcher.SkinnedCount, _targets.Width, _targets.Height, _registry.MapName));
-                }
-
-                if (_config.VerboseLogging.Value && Time.frameCount % 120 == 0)
-                {
-                    Log.Info(string.Format(
-                        "VISR frame: visible={0}, parts={1}, batches={2}, direct={3}, rt={4}x{5}, map='{6}'.",
                         _batcher.VisibleCount, _batcher.DrawnPartCount, _batcher.ActiveBatchCount,
                         _batcher.SkinnedCount, _targets.Width, _targets.Height, _registry.MapName));
                 }
@@ -396,7 +422,15 @@ namespace NOVISR.Rendering
                 if (_targets.Depth == null || _targets.Mask == null || _compositeMaterial == null)
                     return;
 
-                ApplyCompositeProperties();
+                Camera camera = renderingData.cameraData.camera;
+                if (camera == null)
+                    return;
+
+                RenderTextureDescriptor descriptor = renderingData.cameraData.cameraTargetDescriptor;
+                float aspect = descriptor.height > 0
+                    ? (float)descriptor.width / descriptor.height
+                    : Mathf.Max(0.1f, camera.aspect);
+                ApplyCompositeProperties(camera, aspect);
 
                 CommandBuffer cmd = CommandBufferPool.Get("NOVISR Composite");
                 try
@@ -425,51 +459,36 @@ namespace NOVISR.Rendering
             }
         }
 
-        private void ApplyCompositeProperties()
+        private void ApplyCompositeProperties(Camera camera, float aspect)
         {
             Material material = _compositeMaterial;
-            Color[] outline = _palette.Outline;
-            Color[] fill = _palette.Fill;
-            float[] fillStrength = _palette.FillStrength;
-            float[] width = _palette.Width;
-            float[] intensity = _palette.Intensity;
 
             material.SetTexture(ShaderIds.VisrMask, _targets.Mask);
             material.SetTexture(ShaderIds.VisrDepth, _targets.Depth);
-            material.SetFloat(ShaderIds.SkyDepth, SkyDepthThreshold);
+            material.SetFloat(ShaderIds.SkyDepth, VisrTuning.SkyDepth);
 
-            material.SetColor(ShaderIds.TerrainOutline, outline[(int)VisrCategory.Terrain]);
-            material.SetColor(ShaderIds.TerrainFill, fill[(int)VisrCategory.Terrain]);
-            material.SetFloat(ShaderIds.TerrainFillStrength, fillStrength[(int)VisrCategory.Terrain]);
-            material.SetFloat(ShaderIds.TerrainWidth, width[(int)VisrCategory.Terrain]);
-            material.SetFloat(ShaderIds.TerrainIntensity, intensity[(int)VisrCategory.Terrain]);
-            material.SetFloat(ShaderIds.TerrainRidgeEnabled, _config.TerrainRidgeOutlines.Value ? 1f : 0f);
-            material.SetFloat(ShaderIds.TerrainRidgeSensitivity, Mathf.Max(0.002f, _config.TerrainRidgeSensitivity.Value));
-            material.SetFloat(ShaderIds.TerrainRidgeIntensity, Mathf.Max(0f, _config.TerrainRidgeIntensity.Value));
+            material.SetColor(ShaderIds.OutlineColor, _palette.Outline);
+            material.SetFloat(ShaderIds.OutlineWidth, _palette.Width);
+            material.SetFloat(ShaderIds.OutlineIntensity, _palette.Intensity);
 
-            material.SetColor(ShaderIds.FriendlyOutline, outline[(int)VisrCategory.Friendly]);
-            material.SetColor(ShaderIds.FriendlyFill, fill[(int)VisrCategory.Friendly]);
-            material.SetFloat(ShaderIds.FriendlyFillStrength, fillStrength[(int)VisrCategory.Friendly]);
-            material.SetFloat(ShaderIds.FriendlyWidth, width[(int)VisrCategory.Friendly]);
-            material.SetFloat(ShaderIds.FriendlyIntensity, intensity[(int)VisrCategory.Friendly]);
-
-            material.SetColor(ShaderIds.EnemyOutline, outline[(int)VisrCategory.Enemy]);
-            material.SetColor(ShaderIds.EnemyFill, fill[(int)VisrCategory.Enemy]);
-            material.SetFloat(ShaderIds.EnemyFillStrength, fillStrength[(int)VisrCategory.Enemy]);
-            material.SetFloat(ShaderIds.EnemyWidth, width[(int)VisrCategory.Enemy]);
-            material.SetFloat(ShaderIds.EnemyIntensity, intensity[(int)VisrCategory.Enemy]);
-
-            material.SetColor(ShaderIds.NeutralOutline, outline[(int)VisrCategory.Neutral]);
-            material.SetColor(ShaderIds.NeutralFill, fill[(int)VisrCategory.Neutral]);
-            material.SetFloat(ShaderIds.NeutralFillStrength, fillStrength[(int)VisrCategory.Neutral]);
-            material.SetFloat(ShaderIds.NeutralWidth, width[(int)VisrCategory.Neutral]);
-            material.SetFloat(ShaderIds.NeutralIntensity, intensity[(int)VisrCategory.Neutral]);
+            material.SetColor(ShaderIds.ObjectFill, _palette.ObjectFill);
+            material.SetFloat(ShaderIds.ObjectFillStrength, _palette.ObjectFillStrength);
 
             material.SetColor(ShaderIds.SkyFill, _palette.SkyFill);
             material.SetFloat(ShaderIds.SkyFillStrength, _palette.SkyFillStrength);
-            material.SetColor(ShaderIds.CoastColor, _palette.Coast);
-            material.SetFloat(ShaderIds.CoastWidth, _palette.CoastWidth);
-            material.SetFloat(ShaderIds.CoastStrength, _palette.CoastStrength);
+
+            material.SetFloat(ShaderIds.NoiseEnabled, _config.NoiseEnabled.Value ? 1f : 0f);
+            material.SetFloat(ShaderIds.NoiseStrength, Mathf.Clamp01(_config.NoiseStrength.Value));
+            material.SetFloat(ShaderIds.NoiseTime,
+                Mathf.Repeat(Time.unscaledTime * VisrTuning.NoiseFrameRate, 4096f));
+
+            material.SetFloat(ShaderIds.CenterLimitEnabled, _config.CenterLimitEnabled.Value ? 1f : 0f);
+            float halfAngleDegrees = Mathf.Clamp(_config.CenterLimitAngle.Value, 1f, 180f) * 0.5f;
+            material.SetFloat(ShaderIds.CenterLimitHalfAngle, halfAngleDegrees * Mathf.Deg2Rad);
+            material.SetFloat(ShaderIds.CenterLimitFeather, VisrTuning.CenterLimitFeatherDegrees * Mathf.Deg2Rad);
+            material.SetFloat(ShaderIds.CenterLimitTanHalfFovY,
+                Mathf.Tan(Mathf.Clamp(camera.fieldOfView, 1f, 179f) * 0.5f * Mathf.Deg2Rad));
+            material.SetFloat(ShaderIds.CenterLimitAspect, Mathf.Max(0.1f, aspect));
         }
 
         // ------------------------------------------------------------------

@@ -122,7 +122,7 @@ namespace NOVISR.Rendering
             _partCount = 0;
         }
 
-        internal void Build(TargetRegistry registry, Camera camera, Unit cockpitUnit, VisrConfig config)
+        internal void Build(TargetRegistry registry, Camera camera, Unit cockpitUnit)
         {
             for (int i = 0; i < _activeBatches.Count; i++)
             {
@@ -164,9 +164,9 @@ namespace NOVISR.Rendering
 
             _cullingMask = camera.cullingMask;
             _cockpitUnit = cockpitUnit;
-            _maxDistance = Mathf.Max(1f, config.MaxDistance.Value);
+            _maxDistance = VisrTuning.MaxTargetDistance;
             _maxDistanceSq = _maxDistance * _maxDistance;
-            _minAngularSize = Mathf.Max(0f, config.MinAngularSize.Value);
+            _minAngularSize = VisrTuning.MinAngularSize;
 
             _isOrtho = camera.orthographic;
             if (_isOrtho)
