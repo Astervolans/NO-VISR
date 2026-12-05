@@ -97,7 +97,7 @@ namespace NOVISR.Rendering
                 RenderTexture.active = temporary;
                 Texture2D texture = new Texture2D(width, height, TextureFormat.RGBA32, false, true);
                 texture.ReadPixels(new Rect(0, 0, width, height), 0, 0, false);
-                texture.Apply(false, true);
+                texture.Apply(false, false);
                 RenderTexture.active = previous;
                 RenderTexture.ReleaseTemporary(temporary);
 

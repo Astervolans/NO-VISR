@@ -3,6 +3,20 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.16 — 2026-12-06
+
+修复 mask 回读仍报 `Texture2D.GetPixels32: texture data is either not readable`。
+
+- `texture.Apply(false, true)` 的第二个参数是 `makeNoLongerReadable`，导致紧接着的
+  `GetPixels32()` 必然失败；
+- 改为 `Apply(false, false)`，保持 CPU 数据可读；
+- 其余回读流程（Blit → ARGB32 → RGBA32 → 3×3 邻域最大值）不变。
+
+### 验证
+
+- `dotnet build`：0 警告 0 错误。
+- 未部署、未启动游戏。
+
 ## 0.2.15 — 2026-12-06
 
 修复 mask 回读失败（导出中显示 `mask=(-1,-1)`）。
