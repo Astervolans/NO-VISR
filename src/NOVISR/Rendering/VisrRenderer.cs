@@ -74,11 +74,11 @@ namespace NOVISR.Rendering
         internal FrameBatcher Batcher => _batcher;
 
         /// <summary>
-        /// Manual diagnostic: reads the mask render target back and returns a
-        /// sampler in viewport coordinates (0..1, bottom-left origin) -> category.
-        /// Returns null when the target is not available.
+        /// Manual diagnostic: reads the whole mask target back once. The caller
+        /// can sample it and build a histogram; this avoids relying on viewport
+        /// coordinate conventions alone.
         /// </summary>
-        internal Func<Vector2, int> CreateMaskSampler()
+        internal MaskReadback CreateMaskReadback()
         {
             if (_targets.Mask == null || _targets.Width <= 0 || _targets.Height <= 0)
                 return null;
@@ -104,15 +104,7 @@ namespace NOVISR.Rendering
                 Color32[] pixels = texture.GetPixels32();
                 UnityEngine.Object.Destroy(texture);
 
-                return uv =>
-                {
-                    int x = Mathf.Clamp((int)(uv.x * (width - 1)), 0, width - 1);
-                    int y = Mathf.Clamp((int)(uv.y * (height - 1)), 0, height - 1);
-                    int index = y * width + x;
-                    if (index < 0 || index >= pixels.Length)
-                        return -1;
-                    return pixels[index].r;
-                };
+                return new MaskReadback(width, height, pixels);
             }
             catch (Exception e)
             {

@@ -123,7 +123,10 @@
   - 对有缺口的单位追加 `partLookup`/weapon 数量、`maxRadius`，以及最多 24 个
     未注册 renderer 名称（`SOLID(unregistered)` / `transparent` / `inactive` /
     `disabled` / `lod`）；
-  - 每行末尾的 `mask=(a,b)` 是把 `Mask` R8 **回读**后按单位屏幕位置采样的类别值：
+  - dump 头部输出 `maskHistogram:`（每个类别值的像素数）与
+    `maskBounds:`（`cat6` UnitFriendly / `cat9` Water / `cat1` Terrain 的像素包围盒），
+    用于直接判断 mask 里是否存在该类别、位置是否与舰船屏幕位置一致；
+  - 每行末尾的 `mask=(a,b)` 是把 `Mask` 回读后按单位屏幕位置采样的类别值：
     对 pivot 上方与每个 entry 包围球中心投影，各做 3×3 邻域并取所有点最大值；
     `a` 为正常 UV、`b` 为垂直翻转 UV。`0` 表示空，`6` = UnitFriendly，
     `9` = Water；若 `a`/`b` 有任一为 6 但画面仍无色，问题在合成而不是 mask。

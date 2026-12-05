@@ -21,7 +21,7 @@ Copy-Item dist\NOVISR.dll, dist\novisr.shaders $dst -Force
 启动游戏后检查 `BepInEx/LogOutput.log`：
 
 ```text
-[Info   :   BepInEx] Loading [NO-VISR 0.2.17]
+[Info   :   BepInEx] Loading [NO-VISR 0.2.18]
 [Info   :NO-VISR] VISR shaders loaded from ...\novisr.shaders.
 [Info   :NO-VISR] VISR renderer ready.
 [Info   :NO-VISR] Static scan '...': N terrain, M props; ...
@@ -88,7 +88,7 @@ testshots/2026-12-03/
 - [ ] `MaskAll=true` 时缺失对象若出现，说明已注册但被视锥/LOD 剔除；
 - [ ] `F8` 导出的 `unit-dump-*.txt` 中，最近单位应满足
       `batched>0`（进入 mask 批次）、`layer=1`、`cockpit=0`、`forceOff=0`。
-      0.2.17 起深度与类别由同一次 MRT 绘制写入，`batched>0` 即应出现 mask 颜色。
+      0.2.18 起深度与类别由同一次 MRT 绘制写入，`batched>0` 即应出现 mask 颜色。
 
 ### 交互
 

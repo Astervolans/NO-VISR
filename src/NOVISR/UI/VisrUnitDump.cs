@@ -28,18 +28,18 @@ namespace NOVISR.UI
                 }
 
                 Camera camera = FindCamera();
-                Func<Vector2, int> maskSampler = null;
+                MaskReadback maskReadback = null;
                 try
                 {
                     if (Plugin.Renderer != null)
-                        maskSampler = Plugin.Renderer.CreateMaskSampler();
+                        maskReadback = Plugin.Renderer.CreateMaskReadback();
                 }
                 catch (Exception e)
                 {
-                    Log.Warn("VISR mask sampler unavailable: " + e.Message);
+                    Log.Warn("VISR mask readback unavailable: " + e.Message);
                 }
 
-                string text = registry.BuildUnitDump(camera, maskSampler);
+                string text = registry.BuildUnitDump(camera, maskReadback);
 
                 string directory = ShaderBundle.PluginDirectory();
                 if (string.IsNullOrEmpty(directory))

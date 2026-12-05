@@ -241,7 +241,7 @@ namespace NOVISR.Targets
         /// unit it reports registry membership, LOD levels, entry/part counts and
         /// any renderer with solid materials that never made it into the registry.
         /// </summary>
-        internal string BuildUnitDump(Camera camera, Func<Vector2, int> maskSampler)
+        internal string BuildUnitDump(Camera camera, MaskReadback maskReadback)
         {
             Vector3 cameraPosition = camera != null ? camera.transform.position : Vector3.zero;
             Plane[] planes = camera != null ? GeometryUtility.CalculateFrustumPlanes(camera) : null;
@@ -289,7 +289,7 @@ namespace NOVISR.Targets
                 Unit unit = units[i];
                 try
                 {
-                    rows.Add(BuildUnitDumpEntry(unit, camera, cameraPosition, planes, cullingMask, hiddenCockpitUnit, maskSampler));
+                    rows.Add(BuildUnitDumpEntry(unit, camera, cameraPosition, planes, cullingMask, hiddenCockpitUnit, maskReadback));
                 }
                 catch (Exception e)
                 {
@@ -308,13 +308,21 @@ namespace NOVISR.Targets
             StringBuilder builder = new StringBuilder(128 * 1024);
             builder.AppendLine("NO-VISR unit dump " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             builder.AppendLine(string.Format(
-                "camera pos=({0:F1}, {1:F1}, {2:F1}) fov={3:F1} far={4:F0}; units={5}; maskSampler={6}",
+                "camera pos=({0:F1}, {1:F1}, {2:F1}) fov={3:F1} far={4:F0}; units={5}; maskReadback={6}",
                 cameraPosition.x, cameraPosition.y, cameraPosition.z,
                 camera != null ? camera.fieldOfView : 0f,
                 camera != null ? camera.farClipPlane : 0f,
                 rows.Count,
-                maskSampler != null ? "ok" : "unavailable"));
-            builder.AppendLine("columns: d=distance(m) type 'name' cat=category dis=disabled act=activeInHierarchy valid=registry-valid reg=registered entries=entries parts=solid submeshes act=active entries en=enabled entries frustum=in-frustum entries forceOff=forceRenderingOff entries batched=parts sent to mask batch layer=layer in camera mask cockpit=hidden as cockpit self screen=unit centre on screen uv=viewport position lod=groups/levels/registered levels/enabled levels unreg=solid unregistered renderers mask=(sampled at uv, sampled at vertically flipped uv)");
+                maskReadback != null ? "ok" : "unavailable"));
+            if (maskReadback != null)
+            {
+                builder.AppendLine("maskHistogram: " + maskReadback.FormatHistogram());
+                builder.AppendLine("maskBounds: " + maskReadback.FormatBounds(6) + " | " +
+                                   maskReadback.FormatBounds(9) + " | " +
+                                   maskReadback.FormatBounds(1));
+            }
+
+            builder.AppendLine("columns: d=distance(m) type 'name' cat=category dis=disabled act=activeInHierarchy valid=registry-valid reg=registered entries=entries parts=solid submeshes act=active entries en=enabled entries frustum=in-frustum entries forceOff=forceRenderingOff entries batched=parts sent to mask batch layer=layer in camera mask cockpit=hidden as cockpit self screen=unit centre on screen uv=viewport position lod=groups/levels/registered levels/enabled levels unreg=solid unregistered renderers mask=(max sample at part centres, flipped uv)");
             builder.AppendLine();
 
             int registeredCount = 0;
@@ -346,7 +354,7 @@ namespace NOVISR.Targets
             internal bool HasGap;
         }
 
-        private UnitDumpEntry BuildUnitDumpEntry(Unit unit, Camera camera, Vector3 cameraPosition, Plane[] planes, int cullingMask, Unit hiddenCockpitUnit, Func<Vector2, int> maskSampler)
+        private UnitDumpEntry BuildUnitDumpEntry(Unit unit, Camera camera, Vector3 cameraPosition, Plane[] planes, int cullingMask, Unit hiddenCockpitUnit, MaskReadback maskReadback)
         {
             float distance = unit.transform != null
                 ? (unit.transform.position - cameraPosition).magnitude
@@ -543,14 +551,14 @@ namespace NOVISR.Targets
 
             int maskTop = -1;
             int maskFlip = -1;
-            if (maskSampler != null && camera != null)
+            if (maskReadback != null && camera != null)
             {
                 maskTop = 0;
                 maskFlip = 0;
                 bool sampled = false;
 
                 Vector3 pivot = unit.transform != null ? unit.transform.position : Vector3.zero;
-                SampleUnitMask(maskSampler, camera, pivot + Vector3.up * 1.5f, ref maskTop, ref maskFlip, ref sampled);
+                SampleUnitMask(maskReadback, camera, pivot + Vector3.up * 1.5f, ref maskTop, ref maskFlip, ref sampled);
 
                 int limit = Math.Min(entries.Length, 24);
                 for (int i = 0; i < limit; i++)
@@ -573,7 +581,7 @@ namespace NOVISR.Targets
                         continue;
                     }
 
-                    SampleUnitMask(maskSampler, camera, point, ref maskTop, ref maskFlip, ref sampled);
+                    SampleUnitMask(maskReadback, camera, point, ref maskTop, ref maskFlip, ref sampled);
                 }
 
                 if (!sampled)
@@ -645,7 +653,7 @@ namespace NOVISR.Targets
         }
 
         private static void SampleUnitMask(
-            Func<Vector2, int> sampler,
+            MaskReadback readback,
             Camera camera,
             Vector3 worldPoint,
             ref int maskTop,
@@ -658,11 +666,11 @@ namespace NOVISR.Targets
                 return;
 
             sampled = true;
-            maskTop = Math.Max(maskTop, SampleMaskNeighbourhood(sampler, viewport.x, viewport.y));
-            maskFlip = Math.Max(maskFlip, SampleMaskNeighbourhood(sampler, viewport.x, 1f - viewport.y));
+            maskTop = Math.Max(maskTop, SampleMaskNeighbourhood(readback, viewport.x, viewport.y));
+            maskFlip = Math.Max(maskFlip, SampleMaskNeighbourhood(readback, viewport.x, 1f - viewport.y));
         }
 
-        private static int SampleMaskNeighbourhood(Func<Vector2, int> sampler, float u, float v)
+        private static int SampleMaskNeighbourhood(MaskReadback readback, float u, float v)
         {
             int max = 0;
             const float offset = 0.01f;
@@ -670,7 +678,7 @@ namespace NOVISR.Targets
             {
                 for (int dx = -1; dx <= 1; dx++)
                 {
-                    int sample = sampler(new Vector2(u + dx * offset, v + dy * offset));
+                    int sample = readback.Sample(new Vector2(u + dx * offset, v + dy * offset));
                     if (sample > max)
                         max = sample;
                 }
