@@ -105,11 +105,13 @@ namespace NOVISR.Rendering
         private int _frameId;
         private int _visibleCount;
         private int _partCount;
+        private int _unityRescuedCount;
 
         internal int VisibleCount => _visibleCount;
         internal int ActiveBatchCount => _activeBatches.Count;
         internal int SkinnedCount => _directDraws.Count;
         internal int DrawnPartCount => _partCount;
+        internal int UnityRescuedCount => _unityRescuedCount;
 
         internal void Reset()
         {
@@ -120,6 +122,7 @@ namespace NOVISR.Rendering
             _directDraws.Clear();
             _visibleCount = 0;
             _partCount = 0;
+            _unityRescuedCount = 0;
         }
 
         internal void Build(TargetRegistry registry, Camera camera, Unit cockpitUnit)
@@ -232,6 +235,15 @@ namespace NOVISR.Rendering
             if ((_cullingMask & entry.LayerBit) == 0)
                 return false;
 
+            // Unity's own per-renderer visibility is the ground truth for what the
+            // game is actually drawing this frame. Our conservative sphere/LOD
+            // tests may add targets, but they must never hide a renderer Unity
+            // reports visible: a slightly different LOD pick or an underestimated
+            // bounds sphere otherwise makes a rendered building/unit drop out of
+            // the mask as soon as the camera rotates or crosses an LOD threshold.
+            bool unityVisible = renderer.isVisible;
+            bool rescued = false;
+
             Vector3 center;
             float radius;
             if (entry.HasStaticCenter)
@@ -270,26 +282,37 @@ namespace NOVISR.Rendering
             // Exact sphere-frustum half-space test with generous margin: independent of
             // projection matrix conventions and immune to bounds-center corner cases.
             float forwardDist = dx * _cameraForward.x + dy * _cameraForward.y + dz * _cameraForward.z;
-            if (forwardDist + testRadius < 0f || forwardDist - testRadius > _cameraFar)
-                return false;
-
             float forwardClamp = forwardDist > 0f ? forwardDist : 0f;
             float rightDist = dx * _cameraRight.x + dy * _cameraRight.y + dz * _cameraRight.z;
             float upDist = dx * _cameraUp.x + dy * _cameraUp.y + dz * _cameraUp.z;
 
-            if (_isOrtho)
+            bool insideFrustum;
+            if (forwardDist + testRadius < 0f || forwardDist - testRadius > _cameraFar)
             {
-                if (Mathf.Abs(rightDist) > _orthoHalfW + testRadius ||
-                    Mathf.Abs(upDist) > _orthoHalfH + testRadius)
-                    return false;
+                insideFrustum = false;
+            }
+            else if (_isOrtho)
+            {
+                insideFrustum =
+                    Mathf.Abs(rightDist) <= _orthoHalfW + testRadius &&
+                    Mathf.Abs(upDist) <= _orthoHalfH + testRadius;
             }
             else
             {
-                if (Mathf.Abs(rightDist) > forwardClamp * _tanHalfFovH + testRadius * _secHalfFovH ||
-                    Mathf.Abs(upDist) > forwardClamp * _tanHalfFovV + testRadius * _secHalfFovV)
-                    return false;
+                insideFrustum =
+                    Mathf.Abs(rightDist) <= forwardClamp * _tanHalfFovH + testRadius * _secHalfFovH &&
+                    Mathf.Abs(upDist) <= forwardClamp * _tanHalfFovV + testRadius * _secHalfFovV;
             }
 
+            if (!insideFrustum)
+            {
+                if (!unityVisible)
+                    return false;
+                rescued = true;
+            }
+
+            // Distance/angular culling stays authoritative even for Unity-visible
+            // targets: it exists to cap mask cost, not to guess visibility.
             if (!entry.IsTerrainSurface)
             {
                 float maxDist = _maxDistance + testRadius;
@@ -307,8 +330,18 @@ namespace NOVISR.Rendering
                 }
             }
 
+            // A renderer the game actually draws must not be hidden by our own LOD
+            // approximation (native LODGroup may be cross-fading two levels or may
+            // have hysteresis the approximation does not model).
             if (entry.Lod.Info != null && !IsLodActive(entry))
-                return false;
+            {
+                if (!unityVisible)
+                    return false;
+                rescued = true;
+            }
+
+            if (rescued)
+                _unityRescuedCount++;
 
             return true;
         }

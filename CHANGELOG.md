@@ -3,6 +3,33 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.3 — 2026-12-05
+
+修复相机移动/旋转时部分建筑、单位从 mask 中消失。
+
+### 原因
+
+- `FrameBatcher.IsVisible` 用自定义球体视锥测试和缓存的 LODGroup 选级来判定可见性；
+- Unity 的 `LODGroup` 是逐相机选择（支持 cross-fade/hysteresis），cross-fade 时可能同时渲染两个 LOD；
+- 自定义 LOD 略与 Unity 实际绘制不一致时，被我们判为“非激活”的 LOD 条目会被整组隐藏；
+- 自建球体测试用的 per-renderer bounds 也可能小于实际屏幕几何（skinned/静态批处理/动画部件）；
+- 游戏侧没有运行时 `LODGroup`/`cullingMask`/`forceRenderingOff` 操作，因此掉落来自 mod 自己的逐帧筛选。
+
+### 修复
+
+- 增加 Unity `Renderer.isVisible` 兜底：Unity 认为可见的 renderer 不会再被视锥或 LOD 判断隐藏；
+  - 距离/最小角尺寸仍是硬上限（成本控制），不会因兜底而无限绘制；
+  - 兜底条目计入 `UnityRescuedCount`。
+- 首次 mask 日志和 `99. Debug/MaskDebug` HUD 增加 `unityRescued` 计数，
+  用于确认是否仍有被我们错误剔除的 Unity 可见对象。
+- `MASK DEBUG` 模式下每 120 帧输出一次救援计数日志。
+
+### 验证
+
+- `dotnet build`：0 警告 0 错误。
+- Unity batchmode：Composite vp/fp 编译通过，无 shader error。
+- 未部署、未启动游戏；视觉仍未验收。
+
 ## 0.2.2 — 2026-12-05
 
 新增 mask 调试视图。

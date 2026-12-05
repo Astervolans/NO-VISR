@@ -241,7 +241,12 @@ debugColor(center, sky)
 - `renderer.enabled && gameObject.activeInHierarchy`
 - `(camera.cullingMask & (1 << layer)) != 0`，与深度预通道一致；
   座舱专用层/HUD 层不会在外部视角被错误描边。
-- `GeometryUtility.TestPlanesAABB(frustum, bounds)`
+- **Unity 可见性兜底**：`Renderer.isVisible` 为 true 的 renderer 不会再被自建球体视锥
+  或 LOD 选级隐藏。Unity 的 LODGroup 是逐相机、可 cross-fade/带 hysteresis 的，
+  自建近似不可能完全一致。距离/最小角尺寸仍是硬上限（成本控制）。
+- 被兜底挽回的条目计入 `FrameBatcher.UnityRescuedCount`；mask 调试 HUD 与
+  `first mask` 日志都会显示，用于确认是否还有错误剔除。
+- `GeometryUtility.TestPlanesAABB` 不再作为唯一判据（旧版本会因投影/边界误差误删可见目标）。
 - 距离：非地形 > `VisrTuning.MaxTargetDistance` 跳过；地形不设距离上限（山脊要一直可见）。
 - 角尺寸：`radius / distance < VisrTuning.MinAngularSize` 跳过（城市性能）。
 

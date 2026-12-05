@@ -138,6 +138,13 @@ namespace NOVISR.UI
             {
                 GUI.Label(new Rect(16f, y, 240f, 22f), "MASK DEBUG", _debugTitleStyle);
                 y += 24f;
+
+                var batcher = Plugin.Renderer != null ? Plugin.Renderer.Batcher : null;
+                int rescued = batcher != null ? batcher.UnityRescuedCount : 0;
+                GUI.Label(new Rect(16f, y, 280f, 18f),
+                    "Unity-visible rescued: " + rescued, _legendStyle);
+                y += 18f;
+
                 DrawMaskLegend(new Rect(16f, y, 190f, DebugLabels.Length * 16f + 12f));
             }
         }

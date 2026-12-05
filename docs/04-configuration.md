@@ -81,7 +81,9 @@
 开启后：
 
 - 正常 VISR 叠加层被替换为 **mask 类别覆盖色**（不是叠加在轮廓上，而是整屏半透明覆盖）。
-- 左上角显示 `MASK DEBUG` 和图例（图例独立于 `ShowHud`；只要 VISR 激活就显示）。
+- 左上角显示 `MASK DEBUG`、图例与 `Unity-visible rescued` 计数（图例独立于 `ShowHud`；只要 VISR 激活就显示）。
+  `Unity-visible rescued` 表示本帧被自建视锥/LOD 判断误剔除、但 Unity 实际绘制而被兜底挽回的 renderer 数量；
+  正常应接近 0；若持续非 0，说明自建可见性判断仍偏严。
 - 噪点与中心角度限制在调试视图中不生效，便于看完整 mask。
 - 用半透明覆盖而不是整屏替换，场景仍可辨认；颜色为近似色，精确值见 shader 的 `DebugColorOf()`。
 - 颜色对应：

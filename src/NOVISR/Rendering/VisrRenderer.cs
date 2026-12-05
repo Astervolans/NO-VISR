@@ -317,9 +317,17 @@ namespace NOVISR.Rendering
                 {
                     _loggedFirstFrame = true;
                     Log.Always(string.Format(
-                        "VISR first mask: visible={0}, parts={1}, batches={2}, direct={3}, rt={4}x{5}, map='{6}'.",
+                        "VISR first mask: visible={0}, parts={1}, batches={2}, direct={3}, rt={4}x{5}, map='{6}', unityRescued={7}.",
                         _batcher.VisibleCount, _batcher.DrawnPartCount, _batcher.ActiveBatchCount,
-                        _batcher.SkinnedCount, _targets.Width, _targets.Height, _registry.MapName));
+                        _batcher.SkinnedCount, _targets.Width, _targets.Height, _registry.MapName,
+                        _batcher.UnityRescuedCount));
+                }
+
+                if (_config.MaskDebug.Value && Time.frameCount % 120 == 0)
+                {
+                    Log.Always(string.Format(
+                        "VISR mask debug: visible={0}, unityRescued={1} (renderers Unity draws that our culling would have hidden).",
+                        _batcher.VisibleCount, _batcher.UnityRescuedCount));
                 }
             }
             catch (Exception e)
