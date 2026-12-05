@@ -84,6 +84,7 @@ namespace NOVISR.Rendering
 
         private int _cullingMask;
         private Unit _cockpitUnit;
+        private bool _ignoreUnityVisibility;
         private int _visibleCount;
         private int _partCount;
 
@@ -103,7 +104,7 @@ namespace NOVISR.Rendering
             _partCount = 0;
         }
 
-        internal void Build(TargetRegistry registry, Camera camera, Unit cockpitUnit)
+        internal void Build(TargetRegistry registry, Camera camera, Unit cockpitUnit, bool ignoreUnityVisibility)
         {
             for (int i = 0; i < _activeBatches.Count; i++)
             {
@@ -127,6 +128,7 @@ namespace NOVISR.Rendering
 
             _cullingMask = camera.cullingMask;
             _cockpitUnit = cockpitUnit;
+            _ignoreUnityVisibility = ignoreUnityVisibility;
 
             AddEntries(registry.Statics);
             AddEntries(registry.Units);
@@ -168,6 +170,11 @@ namespace NOVISR.Rendering
 
             if ((_cullingMask & entry.LayerBit) == 0)
                 return false;
+
+            // Diagnostic MaskAll: ignore Unity's visibility, but still respect
+            // enabled/active/layer and the cockpit-self exclusion.
+            if (_ignoreUnityVisibility)
+                return true;
 
             // Visibility is Unity's decision. Renderer.isVisible reflects the
             // camera culling result (including the active LOD level), is updated

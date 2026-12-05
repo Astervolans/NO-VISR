@@ -55,6 +55,8 @@ namespace NOVISR.Core
         // 99. Debug
         // ------------------------------------------------------------------
         internal readonly ConfigEntry<bool> MaskDebug;
+        internal readonly ConfigEntry<bool> MaskAll;
+        internal readonly ConfigEntry<bool> MaskNoDepth;
 
         internal VisrConfig(ConfigFile file)
         {
@@ -107,6 +109,10 @@ namespace NOVISR.Core
             // -- 99. Debug ------------------------------------------------
             MaskDebug = file.Bind("99. Debug", "MaskDebug", false,
                 "Overlay a colour-coded view of the VISR mask on the scene. Requires VISR to be active; noise and the centre limit are ignored while debugging.");
+            MaskAll = file.Bind("99. Debug", "MaskAll", false,
+                "Diagnostic: draw every registered target into the mask, ignoring Renderer.isVisible. Requires MaskDebug. If an object appears only with this on, it is registered but Unity does not report it visible.");
+            MaskNoDepth = file.Bind("99. Debug", "MaskNoDepth", false,
+                "Diagnostic: clear the VISR depth buffer before the mask pass so depth testing cannot hide mask geometry. Requires MaskDebug.");
         }
     }
 }

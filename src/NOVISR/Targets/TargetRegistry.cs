@@ -87,54 +87,89 @@ namespace NOVISR.Targets
                 int world = 0;
                 int unitOwned = 0;
                 int ignored = 0;
+                int otherTypes = 0;
                 int[] layers = new int[32];
-                string[] examples = new string[8];
-                int exampleCount = 0;
+                Dictionary<string, int> typeCounts = new Dictionary<string, int>();
+                string[] nonLightExamples = new string[8];
+                int nonLightCount = 0;
+                string[] lightExamples = new string[4];
+                int lightCount = 0;
+                string[] ignoredExamples = new string[4];
+                int ignoredCount = 0;
 
                 for (int i = 0; i < renderers.Length; i++)
                 {
                     Renderer renderer = renderers[i];
-                    if (renderer == null ||
-                        !(renderer is MeshRenderer) && !(renderer is SkinnedMeshRenderer))
+                    if (renderer == null || !renderer.enabled ||
+                        !renderer.gameObject.activeInHierarchy || !renderer.isVisible)
                         continue;
 
-                    if (!renderer.enabled || !renderer.gameObject.activeInHierarchy || !renderer.isVisible)
+                    string typeName = renderer.GetType().Name;
+                    if (!(renderer is MeshRenderer) && !(renderer is SkinnedMeshRenderer))
+                    {
+                        otherTypes++;
+                        typeCounts.TryGetValue(typeName, out int typeCount);
+                        typeCounts[typeName] = typeCount + 1;
                         continue;
+                    }
 
                     if (IsRegisteredRenderer(renderer))
                         continue;
 
+                    int layer = renderer.gameObject.layer;
+                    string layerName = LayerMask.LayerToName(layer);
+                    Unit owner = renderer.GetComponentInParent<Unit>();
+                    string description = string.Format(
+                        "{0}[{1}] parent='{2}' unit='{3}'{4}",
+                        renderer.gameObject.name,
+                        string.IsNullOrEmpty(layerName) ? layer.ToString() : layerName,
+                        renderer.transform.parent != null ? renderer.transform.parent.name : "-",
+                        owner != null ? owner.name : "-",
+                        renderer.GetComponentInParent<LODGroup>() != null ? " lod" : "");
+
                     if (IsIgnoredSceneTransform(renderer.transform))
                     {
                         ignored++;
+                        if (ignoredCount < ignoredExamples.Length)
+                            ignoredExamples[ignoredCount++] = description;
                         continue;
                     }
 
-                    int layer = renderer.gameObject.layer;
                     layers[layer & 31]++;
 
-                    Unit owner = renderer.GetComponentInParent<Unit>();
                     if (owner != null)
                         unitOwned++;
                     else
                         world++;
 
-                    if (exampleCount < examples.Length)
+                    bool lightLike = renderer.gameObject.name.IndexOf("light", StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (lightLike)
                     {
-                        string layerName = LayerMask.LayerToName(layer);
-                        examples[exampleCount++] = string.Format(
-                            "{0}[{1}] parent='{2}' unit='{3}'",
-                            renderer.gameObject.name,
-                            string.IsNullOrEmpty(layerName) ? layer.ToString() : layerName,
-                            renderer.transform.parent != null ? renderer.transform.parent.name : "-",
-                            owner != null ? owner.name : "-");
+                        if (lightCount < lightExamples.Length)
+                            lightExamples[lightCount++] = description;
+                    }
+                    else if (nonLightCount < nonLightExamples.Length)
+                    {
+                        nonLightExamples[nonLightCount++] = description;
                     }
                 }
 
+                StringBuilder typeBuilder = new StringBuilder();
+                foreach (KeyValuePair<string, int> pair in typeCounts)
+                {
+                    if (typeBuilder.Length > 0)
+                        typeBuilder.Append(", ");
+                    typeBuilder.Append(pair.Key).Append('=').Append(pair.Value);
+                }
+
                 Log.Always(string.Format(
-                    "VISR mask debug: Unity-visible but UNREGISTERED renderers: world={0}, unit-owned={1}, ignored={2}; layers: {3}; examples: {4}.",
-                    world, unitOwned, ignored, FormatLayerSkips(layers),
-                    exampleCount > 0 ? string.Join(" | ", examples) : "none"));
+                    "VISR mask debug: UNREGISTERED visible: world={0}, unit-owned={1}, ignored={2}, other-types={3} [{4}]; layers: {5}; non-light: {6}; light: {7}; ignored: {8}.",
+                    world, unitOwned, ignored, otherTypes,
+                    typeBuilder.Length > 0 ? typeBuilder.ToString() : "none",
+                    FormatLayerSkips(layers),
+                    nonLightCount > 0 ? string.Join(" | ", nonLightExamples, 0, nonLightCount) : "none",
+                    lightCount > 0 ? string.Join(" | ", lightExamples, 0, lightCount) : "none",
+                    ignoredCount > 0 ? string.Join(" | ", ignoredExamples, 0, ignoredCount) : "none"));
             }
             catch (Exception e)
             {

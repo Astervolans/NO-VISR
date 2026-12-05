@@ -298,7 +298,8 @@ namespace NOVISR.Rendering
                 }
 
                 _palette.Refresh(_config);
-                _batcher.Build(_registry, camera, GetCockpitHiddenUnit());
+                _batcher.Build(_registry, camera, GetCockpitHiddenUnit(),
+                    _config.MaskDebug.Value && _config.MaskAll.Value);
                 _maskYFlipped = renderingData.cameraData.IsCameraProjectionMatrixFlipped();
 
                 CommandBuffer cmd = CommandBufferPool.Get("NOVISR Mask");
@@ -357,6 +358,13 @@ namespace NOVISR.Rendering
         {
             cmd.SetRenderTarget(_targets.Mask.colorBuffer, _targets.Depth.depthBuffer);
             cmd.ClearRenderTarget(false, true, Color.clear);
+
+            if (_config.MaskDebug.Value && _config.MaskNoDepth.Value)
+            {
+                // Diagnostic: bypass mask ZTest against the VISR depth prepass.
+                // The RFloat colour (used for sky/coast detection) is unaffected.
+                cmd.ClearRenderTarget(true, false, Color.clear);
+            }
 
             _batcher.Draw(cmd, _maskMaterials);
 

@@ -136,7 +136,8 @@ namespace NOVISR.UI
 
             if (maskDebug)
             {
-                GUI.Label(new Rect(16f, y, 240f, 22f), "MASK DEBUG", _debugTitleStyle);
+                GUI.Label(new Rect(16f, y, 320f, 22f),
+                    config.MaskAll.Value ? "MASK DEBUG [ALL]" : "MASK DEBUG", _debugTitleStyle);
                 y += 24f;
 
                 DrawMaskLegend(new Rect(16f, y, 190f, DebugLabels.Length * 16f + 12f));

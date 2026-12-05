@@ -7,7 +7,7 @@
   "targets": {
     ".NETStandard,Version=v2.1": {},
     ".NETStandard,Version=v2.1/": {
-      "NOVISR/0.2.5": {
+      "NOVISR/0.2.6": {
         "runtime": {
           "NOVISR.dll": {}
         }
@@ -15,7 +15,7 @@
     }
   },
   "libraries": {
-    "NOVISR/0.2.5": {
+    "NOVISR/0.2.6": {
       "type": "project",
       "serviceable": false,
       "sha512": ""

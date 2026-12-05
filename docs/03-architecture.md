@@ -209,6 +209,14 @@ debugColor(center, sky)
 - 调试视图不应用噪点、中心角度限制、填充和轮廓。
 - HUD 图例在 `VisrController.OnGUI` 中绘制；颜色与 shader 的线性调色板近似对应。
 - `_SrcBlend/_DstBlend/_DebugMode` 与 `_MaskSchema` 一起做 DLL/bundle 兼容检查。
+- `99. Debug/MaskAll=true`：忽略 `Renderer.isVisible`，把**所有已注册**目标画进 mask。
+  用于区分“已注册但 Unity 报不可见”与“根本没注册”。
+- `99. Debug/MaskNoDepth=true`：mask 前清空 VISR 深度，绕过 ZTest。
+  用于区分“已提交但被深度预通道遮挡”与“mask 根本没画到”。
+- `MaskDebug` 每 300 帧扫描一次可见但未注册的 renderer：
+  - 非灯光示例、灯光示例、ignored-scene 示例分开输出；
+  - 额外输出 Billboard/Sprite 等非 Mesh/Skinned 类型直方图；
+  - 示例带 `lod` 标记，便于发现 Active LOD 的 renderer 未注册。
 
 
 ## 6. 目标分类

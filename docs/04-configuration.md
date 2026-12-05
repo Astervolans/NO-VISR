@@ -77,6 +77,15 @@
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
 | `MaskDebug` | `false` | 用半透明彩色覆盖显示 VISR mask 的类别；需要 VISR 激活 |
+| `MaskAll` | `false` | 诊断：忽略 `Renderer.isVisible`，把所有已注册目标画进 mask；需 MaskDebug |
+| `MaskNoDepth` | `false` | 诊断：mask 前清空 VISR 深度，绕过深度测试；需 MaskDebug |
+
+诊断流程：
+
+1. 正常 MaskDebug：缺失对象无色 → 看日志的 `UNREGISTERED`；若示例就是该对象，问题在注册。
+2. 开 `MaskAll`：对象出现 → 已注册，问题在 `Renderer.isVisible`（或 Unity 认为不可见）；
+   仍不出现 → 未注册/不支持/绘制失败。
+3. 开 `MaskNoDepth`：对象出现 → 被 VISR 深度预通道遮挡（ZTest）；仍不出现 → mask 几何未提交。
 
 开启后：
 

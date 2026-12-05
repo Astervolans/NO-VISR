@@ -3,6 +3,24 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.6 — 2026-12-06
+
+新增两个 mask 诊断开关，用来区分“未注册 / isVisible=false / 深度遮挡”。
+
+### 新增
+
+- `99. Debug/MaskAll`：忽略 `Renderer.isVisible`，把所有已注册目标画进 mask。
+  - 对象出现 → 已注册，问题在可见性或 LOD；
+  - 仍不出现 → 未注册/不支持/绘制失败。
+- `99. Debug/MaskNoDepth`：mask 前清空 VISR 深度，绕过 ZTest。
+  - 对象出现 → 被深度预通道遮挡。
+- UNREGISTERED 可见扫描增强：
+  - Mesh/Skinned 之外的 renderer 类型直方图（Billboard/Sprite 等）；
+  - 非灯光示例与灯光示例分开输出；
+  - 每个示例标注是否属于 LODGroup；
+  - 忽略场景（cloud/detail）的示例单独输出。
+- 版本 0.2.6。
+
 ## 0.2.5 — 2026-12-05
 
 可见性完全交给 Unity。

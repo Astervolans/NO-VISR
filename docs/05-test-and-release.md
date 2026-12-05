@@ -21,7 +21,7 @@ Copy-Item dist\NOVISR.dll, dist\novisr.shaders $dst -Force
 启动游戏后检查 `BepInEx/LogOutput.log`：
 
 ```text
-[Info   :   BepInEx] Loading [NO-VISR 0.2.5]
+[Info   :   BepInEx] Loading [NO-VISR 0.2.6]
 [Info   :NO-VISR] VISR shaders loaded from ...\novisr.shaders.
 [Info   :NO-VISR] VISR renderer ready.
 [Info   :NO-VISR] Static scan '...': N terrain, M props; ...
@@ -82,8 +82,10 @@ testshots/2026-12-03/
 - [ ] `99. Debug/MaskDebug=true` 时出现彩色 mask 覆盖与图例；
       地形、Static、建筑、单位、水面颜色可区分；品红区域表示有深度但无 mask 条目。
 - [ ] MaskDebug 开关实时生效；关闭后恢复正常轮廓/填充。
-- [ ] MASK DEBUG 日志中的 `Unity-visible but UNREGISTERED` 应为 0；
-      若示例对象正是缺失 mask 的建筑/单位，说明它们没有进入目标集（层/材质/扫描问题）。
+- [ ] MASK DEBUG 日志中的 `UNREGISTERED visible` 应只包含灯光/透明特效；
+      若出现建筑/单位主体，记录其 layer、parent、type 供注册侧修复。
+- [ ] `MaskAll=true` 时缺失对象若出现，说明已注册但 Unity `isVisible=false`；
+- [ ] `MaskNoDepth=true` 时缺失对象若出现，说明被 VISR 深度预通道遮挡。
 
 ### 交互
 
