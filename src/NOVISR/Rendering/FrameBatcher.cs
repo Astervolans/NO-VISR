@@ -117,6 +117,14 @@ namespace NOVISR.Rendering
         private int _unboundLodEntries;
         private int _drawnLodEntries;
         private readonly int[] _visibleByCategory = new int[(int)VisrCategory.Count];
+        private readonly Dictionary<Unit, int> _drawnPartsByUnit = new Dictionary<Unit, int>(256);
+        private bool _collectUnitStats;
+
+        internal bool TryGetDrawnParts(Unit unit, out int parts)
+        {
+            parts = 0;
+            return unit != null && _drawnPartsByUnit.TryGetValue(unit, out parts);
+        }
 
         internal int VisibleCount => _visibleCount;
         internal int ActiveBatchCount => _activeBatches.Count;
@@ -146,7 +154,7 @@ namespace NOVISR.Rendering
             _partCount = 0;
         }
 
-        internal void Build(TargetRegistry registry, Camera camera, Unit cockpitUnit, bool ignoreUnityVisibility)
+        internal void Build(TargetRegistry registry, Camera camera, Unit cockpitUnit, bool ignoreUnityVisibility, bool collectUnitStats = false)
         {
             for (int i = 0; i < _activeBatches.Count; i++)
             {
@@ -186,6 +194,8 @@ namespace NOVISR.Rendering
             _cullingMask = camera.cullingMask;
             _cockpitUnit = cockpitUnit;
             _ignoreUnityVisibility = ignoreUnityVisibility;
+            _collectUnitStats = collectUnitStats;
+            _drawnPartsByUnit.Clear();
 
             GeometryUtility.CalculateFrustumPlanes(camera, _frustumPlanes);
 
@@ -333,6 +343,19 @@ namespace NOVISR.Rendering
                 _visibleCount++;
                 if ((uint)entry.Category < (uint)_visibleByCategory.Length)
                     _visibleByCategory[(int)entry.Category]++;
+
+                if (_collectUnitStats && entry.OwnerUnit != null)
+                {
+                    int drawableParts = 0;
+                    for (int p = 0; p < entry.Parts.Length; p++)
+                    {
+                        if (entry.Parts[p].Renderer != null)
+                            drawableParts++;
+                    }
+
+                    _drawnPartsByUnit.TryGetValue(entry.OwnerUnit, out int drawnParts);
+                    _drawnPartsByUnit[entry.OwnerUnit] = drawnParts + drawableParts;
+                }
 
                 Matrix4x4 matrix = entry.Transform.localToWorldMatrix;
 

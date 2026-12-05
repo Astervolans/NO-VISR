@@ -6,6 +6,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 using NOVISR.Core;
+using NOVISR.Rendering;
 
 namespace NOVISR.Targets
 {
@@ -244,6 +245,8 @@ namespace NOVISR.Targets
         {
             Vector3 cameraPosition = camera != null ? camera.transform.position : Vector3.zero;
             Plane[] planes = camera != null ? GeometryUtility.CalculateFrustumPlanes(camera) : null;
+            int cullingMask = camera != null ? camera.cullingMask : ~0;
+            Unit hiddenCockpitUnit = ResolveCockpitHiddenUnit();
 
             List<Unit> units = new List<Unit>(_unitGroups.Count + _extraUnits.Count + 64);
             HashSet<Unit> seen = new HashSet<Unit>();
@@ -286,7 +289,7 @@ namespace NOVISR.Targets
                 Unit unit = units[i];
                 try
                 {
-                    rows.Add(BuildUnitDumpEntry(unit, cameraPosition, planes));
+                    rows.Add(BuildUnitDumpEntry(unit, camera, cameraPosition, planes, cullingMask, hiddenCockpitUnit));
                 }
                 catch (Exception e)
                 {
@@ -310,7 +313,7 @@ namespace NOVISR.Targets
                 camera != null ? camera.fieldOfView : 0f,
                 camera != null ? camera.farClipPlane : 0f,
                 rows.Count));
-            builder.AppendLine("columns: d=distance(m) type 'name' cat=category dis=disabled act=activeInHierarchy valid=registry-valid reg=registered entries=entries parts=solid submeshes act=active entries en=enabled entries frustum=in-frustum entries lod=groups/levels/registered levels/enabled levels unreg=solid unregistered renderers");
+            builder.AppendLine("columns: d=distance(m) type 'name' cat=category dis=disabled act=activeInHierarchy valid=registry-valid reg=registered entries=entries parts=solid submeshes act=active entries en=enabled entries frustum=in-frustum entries forceOff=forceRenderingOff entries batched=parts sent to mask batch layer=layer in camera mask cockpit=hidden as cockpit self screen=unit centre on screen uv=viewport position lod=groups/levels/registered levels/enabled levels unreg=solid unregistered renderers");
             builder.AppendLine();
 
             int registeredCount = 0;
@@ -342,7 +345,7 @@ namespace NOVISR.Targets
             internal bool HasGap;
         }
 
-        private UnitDumpEntry BuildUnitDumpEntry(Unit unit, Vector3 cameraPosition, Plane[] planes)
+        private UnitDumpEntry BuildUnitDumpEntry(Unit unit, Camera camera, Vector3 cameraPosition, Plane[] planes, int cullingMask, Unit hiddenCockpitUnit)
         {
             float distance = unit.transform != null
                 ? (unit.transform.position - cameraPosition).magnitude
@@ -362,6 +365,8 @@ namespace NOVISR.Targets
             int activeEntries = 0;
             int enabledEntries = 0;
             int frustumEntries = 0;
+            int forceOffEntries = 0;
+            bool layerVisible = true;
 
             for (int i = 0; i < entries.Length; i++)
             {
@@ -381,6 +386,12 @@ namespace NOVISR.Targets
                     activeEntries++;
                 if (enabled)
                     enabledEntries++;
+
+                if (renderer != null && renderer.forceRenderingOff)
+                    forceOffEntries++;
+
+                if ((cullingMask & entry.LayerBit) == 0)
+                    layerVisible = false;
 
                 if (planes == null || EntryInFrustum(entry, planes))
                     frustumEntries++;
@@ -467,8 +478,30 @@ namespace NOVISR.Targets
             }
 
             string name = (unit.name ?? string.Empty).Replace('\n', ' ').Replace('\r', ' ');
+            int batchedParts = 0;
+            try
+            {
+                if (Plugin.Renderer != null)
+                    Plugin.Renderer.Batcher.TryGetDrawnParts(unit, out batchedParts);
+            }
+            catch
+            {
+                // Renderer may be shutting down.
+            }
+
+            bool cockpitSelf = hiddenCockpitUnit != null && hiddenCockpitUnit == unit;
+
+            Vector3 viewport = Vector3.zero;
+            bool onScreen = false;
+            if (camera != null && unit.transform != null)
+            {
+                viewport = camera.WorldToViewportPoint(unit.transform.position);
+                onScreen = viewport.z > 0f && viewport.x >= 0f && viewport.x <= 1f &&
+                           viewport.y >= 0f && viewport.y <= 1f;
+            }
+
             string line = string.Format(
-                "d={0,9:F1}m {1,-16} '{2}' cat={3} dis={4} act={5} valid={6} reg={7} entries={8} parts={9} act={10}/{8} en={11}/{8} frustum={12}/{8} lod={13}g/{14}lv/reg:{15}/en:{16} unreg={17}",
+                "d={0,9:F1}m {1,-16} '{2}' cat={3} dis={4} act={5} valid={6} reg={7} entries={8} parts={9} act={10}/{8} en={11}/{8} frustum={12}/{8} forceOff={13} batched={14} layer={15} cockpit={16} screen={17} uv=({18:F2},{19:F2}) lod={20}g/{21}lv/reg:{22}/en:{23} unreg={24}",
                 distance,
                 unit.GetType().Name,
                 name,
@@ -482,6 +515,13 @@ namespace NOVISR.Targets
                 activeEntries,
                 enabledEntries,
                 frustumEntries,
+                forceOffEntries,
+                batchedParts,
+                layerVisible ? 1 : 0,
+                cockpitSelf ? 1 : 0,
+                onScreen ? 1 : 0,
+                viewport.x,
+                viewport.y,
                 levelsByGroup.Count,
                 levelTotal,
                 registeredLevelCount,
@@ -517,6 +557,22 @@ namespace NOVISR.Targets
                 Registered = group != null && entries.Length > 0,
                 HasGap = hasGap,
             };
+        }
+
+        private static Unit ResolveCockpitHiddenUnit()
+        {
+            try
+            {
+                if (CameraStateManager.cameraMode != CameraMode.cockpit)
+                    return null;
+
+                CameraStateManager manager = SceneSingleton<CameraStateManager>.i;
+                return manager != null ? manager.followingUnit : null;
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         private static bool EntryInFrustum(TargetEntry entry, Plane[] planes)

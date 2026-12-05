@@ -299,7 +299,8 @@ namespace NOVISR.Rendering
 
                 _palette.Refresh(_config);
                 _batcher.Build(_registry, camera, GetCockpitHiddenUnit(),
-                    _config.MaskDebug.Value && _config.MaskAll.Value);
+                    _config.MaskDebug.Value && _config.MaskAll.Value,
+                    _config.MaskDebug.Value);
                 _maskYFlipped = renderingData.cameraData.IsCameraProjectionMatrixFlipped();
 
                 CommandBuffer cmd = CommandBufferPool.Get("NOVISR Mask");

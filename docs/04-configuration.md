@@ -106,14 +106,20 @@
   - `transparent` / `no-materials` / `shadow-only`：预期不注册的情况。
   若这些示例就是缺 mask 的对象，问题在注册侧而不是剔除。
 - `VISR mask units skipped` 不再每帧输出。改用 **手动单位导出**：
+  - `MASK DEBUG` 面板新增 `MaskAll`、`MaskNoDepth` 复选框与
+    `Export unit list (near->far)` 按钮，可直接在游戏内切换/导出；
   - 按 `ExportUnitsKey`（默认 `F8`），或点 MASK DEBUG 面板上的
     `Export unit list (near->far)`；
   - 文件写到插件目录：`unit-dump-yyyyMMdd-HHmmss.txt`；
   - 覆盖 `UnitRegistry.allUnits`、额外建筑/景物/容器以及 registry 内部组，
     **按相机距离从近到远**排序；
   - 每行含：类型、名称、类别、`disabled`、`activeInHierarchy`、注册校验、
-    entries/parts/激活/enabled/视锥内计数、LOD 组/等级/注册等级/enabled 等级、
-    solid 未注册 renderer 数；
+    entries/parts/激活/enabled/视锥内/`forceOff` 计数、**实际进入 mask 批次的
+    部件数 `batched`**、`layer`（是否在相机 cullingMask）、`cockpit`（是否座舱自身）、
+    `screen`/`uv`（单位中心是否在屏幕内及视口坐标）、
+    LOD 组/等级/注册等级/enabled 等级、solid 未注册 renderer 数；
+  - `batched=0` 但 `entries>0`：dump 看到条目，mask 批次却没提交（层/座舱/视锥）；
+  - `batched>0` 仍看不到颜色：问题在深度测试或合成，用面板上的 `MaskNoDepth` 验证；
   - 对有缺口的单位追加 `partLookup`/weapon 数量、`maxRadius`，以及最多 24 个
     未注册 renderer 名称（`SOLID(unregistered)` / `transparent` / `inactive` /
     `disabled` / `lod`）。
