@@ -138,7 +138,10 @@ namespace NOVISR.UI
             if (maskDebug)
             {
                 GUI.Label(new Rect(16f, y, 320f, 22f),
-                    config.MaskAll.Value ? "MASK DEBUG [ALL]" : "MASK DEBUG", _debugTitleStyle);
+                    config.MaskAll.Value
+                        ? "MASK DEBUG [ALL]"
+                        : config.ForceUnits.Value ? "MASK DEBUG [FORCE]" : "MASK DEBUG",
+                    _debugTitleStyle);
                 y += 24f;
 
                 if (GUI.Button(new Rect(16f, y, 210f, 22f), "Export unit list (near->far)"))

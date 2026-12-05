@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -306,8 +307,45 @@ namespace NOVISR.Rendering
             return main != null && main == camera;
         }
 
-        private static Unit GetCockpitHiddenUnit()
+        private void DrawForceMarkers(CommandBuffer cmd, Camera camera)
         {
+            if (_fullscreenQuad == null || camera == null || _registry.Units == null)
+                return;
+
+            Transform cameraTransform = camera.transform;
+            Quaternion rotation = cameraTransform.rotation;
+            Vector3 cameraPosition = cameraTransform.position;
+            HashSet<Unit> unitMarkers = new HashSet<Unit>();
+            int markers = 0;
+
+            for (int i = 0; i < _registry.Units.Count && markers < 96; i++)
+            {
+                TargetEntry entry = _registry.Units[i];
+                if (entry == null || entry.Transform == null)
+                    continue;
+
+                Vector3 position = entry.Transform.position;
+                if ((position - cameraPosition).sqrMagnitude > 4000000f)
+                    continue;
+
+                cmd.DrawMesh(_fullscreenQuad,
+                    Matrix4x4.TRS(position, rotation, new Vector3(1.5f, 1.5f, 1f)),
+                    _probeMaterials[(int)entry.Category], 0, 0);
+                markers++;
+
+                if (entry.OwnerUnit != null && unitMarkers.Add(entry.OwnerUnit) &&
+                    entry.OwnerUnit.transform != null)
+                {
+                    Vector3 unitPosition = entry.OwnerUnit.transform.position + Vector3.up * 4f;
+                    cmd.DrawMesh(_fullscreenQuad,
+                        Matrix4x4.TRS(unitPosition, rotation, new Vector3(4f, 4f, 1f)),
+                        _probeMaterials[(int)entry.Category], 0, 0);
+                    markers++;
+                }
+            }
+        }
+
+        private static Unit GetCockpitHiddenUnit()        {
             try
             {
                 if (CameraStateManager.cameraMode != CameraMode.cockpit)
@@ -455,6 +493,13 @@ namespace NOVISR.Rendering
             {
                 cmd.SetRenderTarget(_targets.Mask.colorBuffer);
                 _batcher.DrawUnitMask(cmd, _probeMaterials);
+
+                // Independent probe: a camera-facing quad at each registered unit
+                // pivot and at each entry pivot. If the quads appear where the ship
+                // is on screen but the ship mesh does not, the cached entry
+                // transforms/meshes are wrong. If even the quads do not appear,
+                // the stored world positions do not match the visible unit.
+                DrawForceMarkers(cmd, camera);
             }
 
             RestoreCameraTarget(cmd, renderer);

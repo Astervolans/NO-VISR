@@ -78,7 +78,7 @@
 | --- | --- | --- |
 | `MaskDebug` | `false` | 用半透明彩色覆盖显示 VISR mask 的类别；需要 VISR 激活 |
 | `MaskAll` | `false` | 诊断：忽略视锥和 LOD 剔除，把所有已注册目标画进 mask；需 MaskDebug |
-| `ForceUnits` | `false` | 诊断：水面之后用 `ZTest Always` 把所有单位批次重画进 mask，真正跳过深度；需 MaskDebug |
+| `ForceUnits` | `false` | 诊断：水面后用 `ZTest Always` 重画单位批次，并在单位/entry 位置画方片标记；需 MaskDebug |
 | `ExportUnitsKey` | `F8` | 手动导出完整单位列表（按距离从近到远）；MASK DEBUG 面板也有按钮 |
 
 诊断流程：
