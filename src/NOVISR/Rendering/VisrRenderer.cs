@@ -73,6 +73,49 @@ namespace NOVISR.Rendering
         internal VisrTargets Targets => _targets;
         internal FrameBatcher Batcher => _batcher;
 
+        /// <summary>
+        /// Manual diagnostic: reads the mask render target back and returns a
+        /// sampler in viewport coordinates (0..1, bottom-left origin) -> category.
+        /// Returns null when the target is not available.
+        /// </summary>
+        internal Func<Vector2, int> CreateMaskSampler()
+        {
+            if (_targets.Mask == null || _targets.Width <= 0 || _targets.Height <= 0)
+                return null;
+
+            try
+            {
+                RenderTexture mask = _targets.Mask;
+                RenderTexture previous = RenderTexture.active;
+                RenderTexture.active = mask;
+
+                Texture2D texture = new Texture2D(mask.width, mask.height, TextureFormat.R8, false, true);
+                texture.ReadPixels(new Rect(0, 0, mask.width, mask.height), 0, 0, false);
+                texture.Apply(false, true);
+                RenderTexture.active = previous;
+
+                Color32[] pixels = texture.GetPixels32();
+                int width = texture.width;
+                int height = texture.height;
+                UnityEngine.Object.Destroy(texture);
+
+                return uv =>
+                {
+                    int x = Mathf.Clamp((int)(uv.x * (width - 1)), 0, width - 1);
+                    int y = Mathf.Clamp((int)(uv.y * (height - 1)), 0, height - 1);
+                    int index = y * width + x;
+                    if (index < 0 || index >= pixels.Length)
+                        return -1;
+                    return pixels[index].r;
+                };
+            }
+            catch (Exception e)
+            {
+                Log.Warn("VISR mask readback failed: " + e.Message);
+                return null;
+            }
+        }
+
         internal VisrRenderer(VisrConfig config, VisrState state, TargetRegistry registry)
         {
             _config = config;
