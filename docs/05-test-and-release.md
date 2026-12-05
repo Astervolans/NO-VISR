@@ -85,7 +85,7 @@ testshots/2026-12-03/
 - [ ] MaskDebug 开关实时生效；关闭后恢复正常轮廓/填充。
 - [ ] MASK DEBUG 日志中的 `UNREGISTERED visible` 应只包含灯光/透明特效；
       若出现建筑/单位主体，记录其 layer、parent、type 供注册侧修复。
-- [ ] `MaskAll=true` 时缺失对象若出现，说明已注册但 Unity `isVisible=false`；
+- [ ] `MaskAll=true` 时缺失对象若出现，说明已注册但被视锥/LOD 剔除；
 - [ ] `MaskNoDepth=true` 时缺失对象若出现，说明被 VISR 深度预通道遮挡。
 
 ### 交互

@@ -42,7 +42,7 @@ src/NOVISR/
 │   └── TargetEntry.cs        renderer 条目
 ├── Rendering/
 │   ├── VisrRenderer.cs       相机钩子 + 两个 ScriptableRenderPass
-│   ├── FrameBatcher.cs       Unity `Renderer.isVisible` 筛选 + 实例化批次
+│   ├── FrameBatcher.cs       相机视锥 + LOD 注册状态筛选 + 实例化批次
 │   ├── VisrTargets.cs        Depth / Mask RenderTexture
 │   ├── ShaderBundle.cs       AssetBundle 加载
 │   ├── Palette.cs            配置 -> 统一轮廓/两种填充的最终颜色
@@ -242,7 +242,7 @@ debugColor(center, sky)
 - renderer 缓存：`unit.transform` + `unit.partLookup` 的 `GetComponentsInChildren<Renderer>`，
   只保留 `MeshRenderer`/`SkinnedMeshRenderer`，每个 submesh 用 `SolidClassifier` 过滤一次。
 - `partLookup.Count` 变化时重建该单位的部件缓存（部件分离/销毁）。
-- 每帧只读取 `Renderer.isVisible`、打包矩阵。
+- 每帧只读取 `Renderer.enabled`、视锥平面与打包矩阵（仅诊断日志读取 `isVisible`）。
 
 ### 6.3 可见性
 
