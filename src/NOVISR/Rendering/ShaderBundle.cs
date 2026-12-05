@@ -13,15 +13,17 @@ namespace NOVISR.Rendering
         internal const string DepthShaderName = "Hidden/NOVISR/Depth";
         internal const string MaskShaderName = "Hidden/NOVISR/Mask";
         internal const string CompositeShaderName = "Hidden/NOVISR/Composite";
+        internal const string ProbeShaderName = "Hidden/NOVISR/Probe";
 
         private AssetBundle _bundle;
 
         internal Shader DepthShader { get; private set; }
         internal Shader MaskShader { get; private set; }
         internal Shader CompositeShader { get; private set; }
+        internal Shader ProbeShader { get; private set; }
 
         internal bool Loaded =>
-            DepthShader != null && MaskShader != null && CompositeShader != null;
+            DepthShader != null && MaskShader != null && CompositeShader != null && ProbeShader != null;
 
         internal bool Load(string directory)
         {
@@ -65,12 +67,15 @@ namespace NOVISR.Rendering
                         case CompositeShaderName:
                             CompositeShader = shader;
                             break;
+                        case ProbeShaderName:
+                            ProbeShader = shader;
+                            break;
                     }
                 }
 
                 if (!Loaded)
                 {
-                    Core.Log.Error("Shader bundle did not contain all three VISR shaders.");
+                    Core.Log.Error("Shader bundle did not contain all four VISR shaders.");
                     Dispose();
                     return false;
                 }
@@ -104,6 +109,7 @@ namespace NOVISR.Rendering
             DepthShader = null;
             MaskShader = null;
             CompositeShader = null;
+            ProbeShader = null;
 
             if (_bundle != null)
             {

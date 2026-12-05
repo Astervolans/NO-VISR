@@ -18,6 +18,7 @@ namespace NOVISR.Editor
             "Assets/NOVISR/Depth.shader",
             "Assets/NOVISR/Mask.shader",
             "Assets/NOVISR/Composite.shader",
+            "Assets/NOVISR/Probe.shader",
         };
 
         public static void Build()

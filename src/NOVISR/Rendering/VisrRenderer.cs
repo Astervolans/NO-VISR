@@ -28,7 +28,7 @@ namespace NOVISR.Rendering
     internal sealed class VisrRenderer : IDisposable
     {
         private const float FarSentinel = 1000000f;
-        private const float MaskSchemaVersion = 5f;
+        private const float MaskSchemaVersion = 6f;
 
         private static readonly string[] RequiredCompositeProperties =
         {
@@ -51,6 +51,7 @@ namespace NOVISR.Rendering
         private readonly ShaderBundle _bundle = new ShaderBundle();
 
         private Material[] _depthMaterials;
+        private Material[] _probeMaterials;
         private Material _compositeMaterial;
         private Material[] _maskMaterials;
         private Mesh _fullscreenQuad;
@@ -149,6 +150,15 @@ namespace NOVISR.Rendering
                 material.SetFloat(ShaderIds.MaskValue, i / 255f);
                 material.enableInstancing = true;
                 _depthMaterials[i] = material;
+            }
+
+            _probeMaterials = new Material[(int)VisrCategory.Count];
+            for (int i = 0; i < _probeMaterials.Length; i++)
+            {
+                Material material = NewMaterial(_bundle.ProbeShader, "NOVISR Probe " + (VisrCategory)i);
+                material.SetFloat(ShaderIds.MaskValue, i / 255f);
+                material.enableInstancing = true;
+                _probeMaterials[i] = material;
             }
 
             _maskMaterials = new Material[(int)VisrCategory.Count];
@@ -425,13 +435,6 @@ namespace NOVISR.Rendering
             };
             cmd.SetRenderTarget(colors, _targets.Depth.depthBuffer);
             _batcher.DrawCombined(cmd, _depthMaterials);
-
-            if (_config.ForceUnits.Value && _config.MaskDebug.Value)
-            {
-                // Diagnostic only: ignore depth and redraw unit-owned geometry.
-                cmd.SetRenderTarget(_targets.Mask.colorBuffer);
-                _batcher.DrawUnitMask(cmd, _maskMaterials);
-            }
         }
 
         private void RenderMask(CommandBuffer cmd, Camera camera, ScriptableRenderer renderer)
@@ -447,6 +450,12 @@ namespace NOVISR.Rendering
             // silhouetted against distant ocean without risking water/seabed Z-fighting.
             cmd.SetRenderTarget(_targets.Depth.colorBuffer, _targets.Depth.depthBuffer);
             DrawWater(cmd, camera, _depthMaterials[(int)VisrCategory.Water]);
+
+            if (_config.ForceUnits.Value && _config.MaskDebug.Value)
+            {
+                cmd.SetRenderTarget(_targets.Mask.colorBuffer);
+                _batcher.DrawUnitMask(cmd, _probeMaterials);
+            }
 
             RestoreCameraTarget(cmd, renderer);
         }
@@ -617,6 +626,13 @@ namespace NOVISR.Rendering
                 for (int i = 0; i < _depthMaterials.Length; i++)
                     DestroySafe(_depthMaterials[i]);
                 _depthMaterials = null;
+            }
+
+            if (_probeMaterials != null)
+            {
+                for (int i = 0; i < _probeMaterials.Length; i++)
+                    DestroySafe(_probeMaterials[i]);
+                _probeMaterials = null;
             }
 
             DestroySafe(_compositeMaterial);

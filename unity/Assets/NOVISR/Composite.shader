@@ -22,7 +22,7 @@ Shader "Hidden/NOVISR/Composite"
         _VisrMask ("Mask", 2D) = "black" {}
         _VisrDepth ("Depth", 2D) = "black" {}
         _SkyDepth ("Sky depth threshold", Float) = 500000
-        _MaskSchema ("Mask schema version", Float) = 5
+        _MaskSchema ("Mask schema version", Float) = 6
 
         _DebugMode ("Mask debug overlay", Float) = 0
         _SrcBlend ("Source blend", Float) = 1

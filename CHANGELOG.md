@@ -3,6 +3,25 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.21 — 2026-12-06
+
+`ForceUnits` 之前没有真正绕过深度：它复用了 `Mask.shader`（仍是 `ZTest LEqual`），
+并且在水面之前绘制，可能被水面覆盖。
+
+- 新增 `Probe.shader`：`ZTest Always`、`ZWrite Off`、只写 mask；
+- `ForceUnits` 改为在**水面之后**、用 Probe 材质把所有单位批次重画进 Mask；
+- 因此这是真正的“跳过深度、最上层重绘”；
+- ShaderBundle 增加 Probe，`Loaded` 要求四个 shader；
+- `_MaskSchema` 升到 6。
+
+判读不变：出现且位置正确 → 深度；位置错误 → 矩阵/mesh 过期；
+仍不出现 → 批次根本没有光栅化。
+
+### 验证
+
+- `dotnet build`：0 警告 0 错误；Unity bundle 构建成功。
+- 未部署、未启动游戏。
+
 ## 0.2.20 — 2026-12-06
 
 新增 `ForceUnits` 诊断：跳过深度，把单位类别直接重画进 mask。
