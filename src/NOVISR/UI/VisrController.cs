@@ -150,6 +150,11 @@ namespace NOVISR.UI
                     config.MaskAll.Value = maskAll;
                 y += 24f;
 
+                bool forceUnits = GUI.Toggle(new Rect(16f, y, 200f, 22f), config.ForceUnits.Value, " ForceUnits");
+                if (forceUnits != config.ForceUnits.Value)
+                    config.ForceUnits.Value = forceUnits;
+                y += 24f;
+
                 DrawMaskLegend(new Rect(16f, y, 190f, DebugLabels.Length * 16f + 12f));
             }
         }

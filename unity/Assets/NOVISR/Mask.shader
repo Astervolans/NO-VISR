@@ -15,8 +15,8 @@ Shader "Hidden/NOVISR/Mask"
         Pass
         {
             Name "NOVISR Mask"
-            ZTest Always
-            ZWrite Off
+            ZTest LEqual
+            ZWrite On
             Cull Off
             Blend Off
             ColorMask R

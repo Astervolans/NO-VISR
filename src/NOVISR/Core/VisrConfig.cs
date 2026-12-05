@@ -56,6 +56,7 @@ namespace NOVISR.Core
         // ------------------------------------------------------------------
         internal readonly ConfigEntry<bool> MaskDebug;
         internal readonly ConfigEntry<bool> MaskAll;
+        internal readonly ConfigEntry<bool> ForceUnits;
         internal readonly ConfigEntry<KeyboardShortcut> ExportUnitsKey;
 
         internal VisrConfig(ConfigFile file)
@@ -113,6 +114,8 @@ namespace NOVISR.Core
                 "Diagnostic: draw every registered target into the mask, ignoring the camera frustum and LOD selection. Requires MaskDebug. If an object appears only with this on, it is registered but outside the tested view volume.");
             ExportUnitsKey = file.Bind("99. Debug", "ExportUnitsKey", new KeyboardShortcut(KeyCode.F8),
                 "Write a complete unit dump (nearest first) to the plugin folder. Also available as a button in the mask-debug overlay.");
+            ForceUnits = file.Bind("99. Debug", "ForceUnits", false,
+                "Diagnostic: redraw every unit-owned batch into the mask with ZTest Always. If the ship appears only with this on, the depth test is rejecting it; if it appears at the wrong place, the cached transform/mesh is stale.");
         }
     }
 }

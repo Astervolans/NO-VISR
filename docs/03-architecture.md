@@ -70,8 +70,8 @@ CameraStateManager.mainCamera (Base camera, VISR active)
 │    1. targets.Ensure(w, h)                // 全分辨率、非 MSAA
 │    2. depth.Clear(FAR=1e6, depth=1)
 │    3. mask.Clear(0)
-│    4. water.Draw(mask, Water)             // ZTest Always / ZWrite Off，先画
-│    5. MRT: depth+mask 一次绘制实体          // ZTest LEqual / ZWrite On，后画
+│    4. MRT: depth+mask 一次绘制实体          // ZTest LEqual / ZWrite On
+│    5. water.Draw(mask, Water)             // 实体之后，ZTest LEqual，盖住海床
 │    6. water.Draw(depth, Water)            // 水面线性深度，最后写
 │    7. restore(cameraColor, cameraDepth)
 │

@@ -69,6 +69,7 @@ namespace NOVISR.Rendering
             internal Mesh Mesh;
             internal int Submesh;
             internal VisrCategory Category;
+            internal bool UnitOwned;
             internal readonly List<Matrix4x4> Matrices = new List<Matrix4x4>(64);
             internal Matrix4x4[] Buffer;
             internal bool Active;
@@ -79,6 +80,7 @@ namespace NOVISR.Rendering
             internal Renderer Renderer;
             internal int Submesh;
             internal VisrCategory Category;
+            internal bool UnitOwned;
         }
 
         private readonly Dictionary<BatchKey, Batch> _batches = new Dictionary<BatchKey, Batch>(1024);
@@ -435,7 +437,7 @@ namespace NOVISR.Rendering
                     if (part.Renderer == null)
                         continue;
 
-                    AddPart(part, entry.Category, matrix);
+                    AddPart(part, entry.Category, matrix, entry.OwnerUnit != null);
                 }
             }
         }
@@ -607,7 +609,7 @@ namespace NOVISR.Rendering
             return GeometryUtility.TestPlanesAABB(_frustumPlanes, bounds);
         }
 
-        private void AddPart(SolidPart part, VisrCategory category, Matrix4x4 matrix)
+        private void AddPart(SolidPart part, VisrCategory category, Matrix4x4 matrix, bool unitOwned)
         {
             _partCount++;
 
@@ -618,13 +620,14 @@ namespace NOVISR.Rendering
                     Renderer = part.Renderer,
                     Submesh = part.Submesh,
                     Category = category,
+                    UnitOwned = unitOwned,
                 });
                 return;
             }
 
             int meshId = part.Mesh.GetInstanceID();
             AddToBatch(_batches, _activeBatches, new BatchKey(meshId, part.Submesh, (int)category),
-                part.Mesh, part.Submesh, category, matrix);
+                part.Mesh, part.Submesh, category, matrix, unitOwned);
         }
 
         private static void AddToBatch(
@@ -634,7 +637,8 @@ namespace NOVISR.Rendering
             Mesh mesh,
             int submesh,
             VisrCategory category,
-            Matrix4x4 matrix)
+            Matrix4x4 matrix,
+            bool unitOwned)
         {
             if (!table.TryGetValue(key, out Batch batch))
             {
@@ -643,6 +647,7 @@ namespace NOVISR.Rendering
                     Mesh = mesh,
                     Submesh = submesh,
                     Category = category,
+                    UnitOwned = unitOwned,
                 };
                 table.Add(key, batch);
             }
@@ -653,6 +658,52 @@ namespace NOVISR.Rendering
             {
                 batch.Active = true;
                 activeList.Add(batch);
+            }
+        }
+
+        internal void DrawUnitMask(CommandBuffer cmd, Material[] maskMaterials)
+        {
+            if (maskMaterials == null)
+                return;
+
+            for (int i = 0; i < _activeBatches.Count; i++)
+            {
+                Batch batch = _activeBatches[i];
+                if (!batch.UnitOwned || batch.Mesh == null)
+                    continue;
+
+                Material material = maskMaterials[(int)batch.Category];
+                if (material == null)
+                    continue;
+
+                int count = batch.Matrices.Count;
+                if (count <= 0)
+                    continue;
+
+                if (count == 1)
+                {
+                    cmd.DrawMesh(batch.Mesh, batch.Matrices[0], material, batch.Submesh, 0);
+                    continue;
+                }
+
+                if (batch.Buffer == null || batch.Buffer.Length < count)
+                    batch.Buffer = new Matrix4x4[Mathf.NextPowerOfTwo(count)];
+
+                batch.Matrices.CopyTo(batch.Buffer, 0);
+                EmitInstanced(cmd, batch.Mesh, batch.Submesh, material, batch.Buffer, count);
+            }
+
+            for (int i = 0; i < _directDraws.Count; i++)
+            {
+                DirectDraw draw = _directDraws[i];
+                if (!draw.UnitOwned || draw.Renderer == null)
+                    continue;
+
+                Material material = maskMaterials[(int)draw.Category];
+                if (material == null)
+                    continue;
+
+                cmd.DrawRenderer(draw.Renderer, material, draw.Submesh, 0);
             }
         }
 

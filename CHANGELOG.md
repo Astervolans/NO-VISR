@@ -3,6 +3,39 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.20 — 2026-12-06
+
+新增 `ForceUnits` 诊断：跳过深度，把单位类别直接重画进 mask。
+
+### 用途
+
+消失时背景是地形绿/水蓝/天空色，说明**该像素没有任何 mask 片段**。只剩两种可能：
+
+1. 片段被深度拒绝；
+2. 片段没有生成（矩阵/网格/批次问题）。
+
+`99. Debug/ForceUnits`（MASK DEBUG 面板复选框）会在实体 MRT 之后，用
+`Mask.shader`（`ZTest Always`、`ZWrite Off`）把**所有 OwnerUnit != null 的批次**
+再画进 Mask：
+
+- 船出现在**正确位置** → 正常绘制被深度拒绝；
+- 船出现在**别的位置/朝向** → entry 的 transform/mesh 过期；
+- 船**仍然不出现** → 批次/网格从未光栅化（mesh null、DrawMesh 参数无效等）。
+
+### 实现
+
+- 批次与 DirectDraw 增加 `UnitOwned` 标记；
+- `FrameBatcher.DrawUnitMask` 只重画这些批次；
+- 仅 MaskDebug + ForceUnits 时生效，不影响正常渲染；
+- 同时恢复水面绘制顺序：水面 mask 回到实体之后、`ZTest LEqual`；
+  0.2.19 的“水面先画”会让海床地形覆盖水面，已废弃；
+- `_MaskSchema` 升到 5。
+
+### 验证
+
+- `dotnet build`：0 警告 0 错误；Unity shader bundle 构建成功。
+- 未部署、未启动游戏。
+
 ## 0.2.19 — 2026-12-06
 
 修复“整艘船被 Water 类别覆盖”：水面前后顺序与深度写入。
