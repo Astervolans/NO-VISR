@@ -5,7 +5,7 @@ namespace NOVISR.Core
     {
         internal const string Guid = "com.astervolans.novisr";
         internal const string Name = "NO-VISR";
-        internal const string Version = "0.2.8";
+        internal const string Version = "0.2.9";
 
         /// <summary>File name of the shader AssetBundle shipped next to the DLL.</summary>
         internal const string ShaderBundleFile = "novisr.shaders";

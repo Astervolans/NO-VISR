@@ -21,7 +21,7 @@ Copy-Item dist\NOVISR.dll, dist\novisr.shaders $dst -Force
 启动游戏后检查 `BepInEx/LogOutput.log`：
 
 ```text
-[Info   :   BepInEx] Loading [NO-VISR 0.2.8]
+[Info   :   BepInEx] Loading [NO-VISR 0.2.9]
 [Info   :NO-VISR] VISR shaders loaded from ...\novisr.shaders.
 [Info   :NO-VISR] VISR renderer ready.
 [Info   :NO-VISR] Static scan '...': N terrain, M props; ...
@@ -143,8 +143,8 @@ git checkout visual/NNNN
 | 只有天空变蓝，没有地形线 | terrain 扫描数量；`terrainMaterial` 是否拿到；depth 是否被天空物体写满 |
 | 建筑只有上缘 | 是否误用了旧 shader；确认 bundle 是新的 `Composite` |
 | 建筑底部缺线 | 邻居分类是否把地形误判为同通道；`Mask` 的 ZWrite 是否打开 |
-| 建筑/单位时隐时现 | 已不再读取 `Renderer.isVisible`；检查 `VISR mask cull` 的 `partial`/`unbound`/`fallback` 与剔除计数；再看 `UNREGISTERED in view` 示例是否就是该对象 |
-| 远景单位/建筑缺 mask | 看 `VISR mask cull` 的 `lodGroups` 与 `fallback`；若 `partial` 示例包含该对象，说明某些 LOD 等级的材质被判为透明，已回退到最低已注册等级 |
+| 建筑/单位时隐时现 | 已不再读取 `Renderer.isVisible`；单位/建筑单位已改为画该组所有已注册等级；检查 `VISR mask cull` 的 `partial`/`unbound`/`fallback` 与剔除计数；再看 `UNREGISTERED in view` 的 `solid-unregistered` 示例是否就是该对象 |
+| 远景单位/建筑缺 mask | 单位/建筑单位会画所有已注册等级；静态目标看 `partial` 与 `fallback`；若 `solid-unregistered` 示例包含该对象，说明确实漏注册 |
 | 城市掉帧 | 批次数量、LOD 重复；每个 LODGroup 只画一个等级，但远景画 LOD0，顶点开销高于 Unity 当前 LOD |
 | 静态建筑/设施没有轮廓 | 是否仍被归到 `Terrain`；检查 `Static` 通道与 `SampleSolidRing` |
 | 同类对象接缝没有线 | 预期限制：mask 只到类别级；需要逐对象 ID 才能拆开 |

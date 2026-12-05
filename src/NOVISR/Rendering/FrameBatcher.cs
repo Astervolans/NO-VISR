@@ -123,6 +123,7 @@ namespace NOVISR.Rendering
         private Vector3 _cameraPosition;
         private string _skipReason = string.Empty;
         private readonly string[] _unitSkipExamples = new string[3];
+        private readonly float[] _unitSkipDistances = new float[3];
         private int _unitSkipExampleCount;
 
         internal int VisibleCount => _visibleCount;
@@ -342,10 +343,9 @@ namespace NOVISR.Rendering
                 if (!IsVisible(entry))
                 {
                     if (_debugEntries && entry.Category.IsUnit() && entry.OwnerUnit != null &&
-                        IsInterestingUnitSkip(_skipReason) &&
-                        _unitSkipExampleCount < _unitSkipExamples.Length)
+                        IsInterestingUnitSkip(_skipReason))
                     {
-                        _unitSkipExamples[_unitSkipExampleCount++] = DescribeUnitSkip(entry);
+                        RecordUnitSkip(entry);
                     }
 
                     continue;
@@ -394,6 +394,25 @@ namespace NOVISR.Rendering
 
             if (entry.Lod.Info != null && entry.Lod.LodMask != 0u)
             {
+                // Faction-owned units/buildings draw every registered LOD level.
+                // Their LOD meshes share one silhouette, so the union is still a
+                // single object; this removes any dependence on which level Unity
+                // selects (or which level's materials survived classification).
+                if (entry.OwnerUnit != null)
+                {
+                    if (_ignoreUnityVisibility)
+                        return true;
+
+                    if (!FrustumTest(entry))
+                    {
+                        _skipFrustum++;
+                        return Skip("frustum");
+                    }
+
+                    _drawnLodEntries++;
+                    return true;
+                }
+
                 if (!_preferredLods.TryGetValue(entry.Lod.Info, out int preferredLod))
                     return Skip("lod-nogroup");
 
@@ -452,16 +471,48 @@ namespace NOVISR.Rendering
             return false;
         }
 
-        private string DescribeUnitSkip(TargetEntry entry)
+        private void RecordUnitSkip(TargetEntry entry)
+        {
+            if (entry.Transform == null)
+                return;
+
+            float distance = (entry.Transform.position - _cameraPosition).magnitude;
+            if (distance > 4000f)
+                return;
+
+            int insert = _unitSkipExampleCount;
+            for (int i = 0; i < _unitSkipExampleCount; i++)
+            {
+                if (distance < _unitSkipDistances[i])
+                {
+                    insert = i;
+                    break;
+                }
+            }
+
+            if (insert >= _unitSkipExamples.Length)
+                return;
+
+            int last = Math.Min(_unitSkipExampleCount, _unitSkipExamples.Length - 1);
+            for (int i = last; i > insert; i--)
+            {
+                _unitSkipExamples[i] = _unitSkipExamples[i - 1];
+                _unitSkipDistances[i] = _unitSkipDistances[i - 1];
+            }
+
+            _unitSkipExamples[insert] = DescribeUnitSkip(entry, distance);
+            _unitSkipDistances[insert] = distance;
+            if (_unitSkipExampleCount < _unitSkipExamples.Length)
+                _unitSkipExampleCount++;
+        }
+
+        private string DescribeUnitSkip(TargetEntry entry, float distance)
         {
             Renderer renderer = entry.Renderer;
             int level = entry.Lod.Info != null ? LowestSetBit(entry.Lod.LodMask) : -1;
             int preferred = -1;
             if (entry.Lod.Info != null)
                 _preferredLods.TryGetValue(entry.Lod.Info, out preferred);
-
-            Vector3 position = entry.Transform != null ? entry.Transform.position : Vector3.zero;
-            float distance = (position - _cameraPosition).magnitude;
 
             return string.Format(
                 "{0}/{1} d={2:F0}m lod={3}->{4} en={5} vis={6} {7}",

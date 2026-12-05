@@ -100,7 +100,13 @@
     partial 数及示例、LODGroup 下但无绑定的 unbound 数，以及 disabled/inactive/
     layer/cockpit/otherLod/frustum 各剔除计数。
 - 每 300 帧扫描一次“视锥内、enabled 但未注册”的 renderer，输出 world/unit-owned/ignored、
-  layer 直方图与示例对象名。若这些示例就是缺 mask 的对象，问题在注册侧而不是剔除。
+  layer 直方图与示例对象名；并给出材质分类计数：
+  - `solid-unregistered`：有 solid 材质但没进 registry，真正的注册漏洞（附示例）；
+  - `transparent` / `no-materials` / `shadow-only`：预期不注册的情况。
+  若这些示例就是缺 mask 的对象，问题在注册侧而不是剔除。
+- `VISR mask units skipped`：按距离保留**最近 3 个 4 km 内**被剔除的单位条目，
+  给出 `单位/渲染器 d=…m lod=等级->首选 en=… vis=… 原因`。原因包括
+  `force` / `layer` / `inactive` / `disabled` / `lod-culled` / `lod-nogroup`。
 - 颜色对应：
 
   | 颜色 | 含义 |

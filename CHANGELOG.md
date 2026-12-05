@@ -3,6 +3,36 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.9 — 2026-12-06
+
+进一步消除“单位随距离/视角缺 mask”，并把注册缺口和透明剔除分开。
+
+### 观察
+
+- 0.2.8 的日志显示 `partial=0`（所有 LOD 等级的注册数齐全），但仍有
+  `unbound=1936`（在 LODGroup 下、不在任何 LOD 槽位的 renderer）和
+  `UNREGISTERED in view` 中有 `cap ... unit='trainer'` 这类**有 Unit 父级却未注册**的实体；
+- 单位的不同 LOD 等级可能只有部分 submesh 通过 `SolidClassifier`，只画“首选等级”时，
+  若该等级恰好只注册了次要部件，机体仍然缺 mask；
+- `units skipped` 原来只列列表中最前面的条目，常被几十公里外的 inactive 卡车占满。
+
+### 改动
+
+- **有 `OwnerUnit` 的 LODGroup（单位/建筑单位）绘制该组所有已注册等级**：
+  各等级共享同一轮廓，并集仍是同一物体；不再依赖 Unity 选中哪个等级，
+  也不依赖某个等级的 submesh 分类是否完整；
+- 静态地图目标仍只画一个等级，避免远景开销；
+- `UNREGISTERED in view` 增加材质判定分类：
+  `solid-unregistered`（有 solid 材质但没注册，真正的漏洞）、
+  `transparent`（透明/decal，预期）、`no-materials`、`shadow-only`，
+  并给出 solid-unregistered 示例；
+- `units skipped` 改为按距离保留最近 3 个 4 km 内的条目，避免被远处 inactive 单位淹没。
+
+### 验证
+
+- `dotnet build`：0 警告 0 错误。
+- 未部署、未启动游戏。
+
 ## 0.2.8 — 2026-12-06
 
 修复单位/建筑 mask 随距离、镜头角度时隐时现。

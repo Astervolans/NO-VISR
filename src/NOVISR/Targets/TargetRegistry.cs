@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Text;
 using NuclearOption.Effects;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 using NOVISR.Core;
 
@@ -97,6 +98,14 @@ namespace NOVISR.Targets
                 int lightCount = 0;
                 string[] ignoredExamples = new string[4];
                 int ignoredCount = 0;
+                string[] missedExamples = new string[6];
+                int missedCount = 0;
+                int transparentCount = 0;
+                int noMaterialCount = 0;
+                int shadowOnlyCount = 0;
+
+                // Solid materials but no registry entry: a real registration gap.
+                int solidUnregisteredCount = 0;
 
                 for (int i = 0; i < renderers.Length; i++)
                 {
@@ -139,6 +148,40 @@ namespace NOVISR.Targets
                         owner != null ? owner.name : "-",
                         renderer.GetComponentInParent<LODGroup>() != null ? " lod" : "");
 
+                    bool lightLike = renderer.gameObject.name.IndexOf("light", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                    // Classify why a solid-looking renderer never made it into the
+                    // registry: transparent/decal (expected), shadow proxy, or a
+                    // genuine registration miss (solid material but no entry).
+                    Material[] materials = renderer.sharedMaterials;
+                    if (renderer.shadowCastingMode == ShadowCastingMode.ShadowsOnly || renderer.forceRenderingOff)
+                    {
+                        shadowOnlyCount++;
+                    }
+                    else if (materials == null || materials.Length == 0)
+                    {
+                        noMaterialCount++;
+                    }
+                    else
+                    {
+                        int solidSubmeshes = 0;
+                        for (int m = 0; m < materials.Length; m++)
+                        {
+                            if (_classifier.IsSolid(materials[m]))
+                                solidSubmeshes++;
+                        }
+
+                        if (solidSubmeshes == 0)
+                        {
+                            transparentCount++;
+                        }
+                        else
+                        {
+                            solidUnregisteredCount++;
+                            if (!lightLike && missedCount < missedExamples.Length)
+                                missedExamples[missedCount++] = description;                        }
+                    }
+
                     if (IsIgnoredSceneTransform(renderer.transform))
                     {
                         ignored++;
@@ -154,7 +197,6 @@ namespace NOVISR.Targets
                     else
                         world++;
 
-                    bool lightLike = renderer.gameObject.name.IndexOf("light", StringComparison.OrdinalIgnoreCase) >= 0;
                     if (lightLike)
                     {
                         if (lightCount < lightExamples.Length)
@@ -175,13 +217,16 @@ namespace NOVISR.Targets
                 }
 
                 Log.Always(string.Format(
-                    "VISR mask debug: UNREGISTERED in view (enabled+frustum): world={0}, unit-owned={1}, ignored={2}, other-types={3} [{4}]; layers: {5}; non-light: {6}; light: {7}; ignored: {8}.",
+                    "VISR mask debug: UNREGISTERED in view (enabled+frustum): world={0}, unit-owned={1}, ignored={2}, other-types={3} [{4}]; layers: {5}; non-light: {6}; light: {7}; ignored: {8}; solid-unregistered={9} [{10}]; transparent={11}, no-materials={12}, shadow-only={13}.",
                     world, unitOwned, ignored, otherTypes,
                     typeBuilder.Length > 0 ? typeBuilder.ToString() : "none",
                     FormatLayerSkips(layers),
                     nonLightCount > 0 ? string.Join(" | ", nonLightExamples, 0, nonLightCount) : "none",
                     lightCount > 0 ? string.Join(" | ", lightExamples, 0, lightCount) : "none",
-                    ignoredCount > 0 ? string.Join(" | ", ignoredExamples, 0, ignoredCount) : "none"));
+                    ignoredCount > 0 ? string.Join(" | ", ignoredExamples, 0, ignoredCount) : "none",
+                    solidUnregisteredCount,
+                    missedCount > 0 ? string.Join(" | ", missedExamples, 0, missedCount) : "none",
+                    transparentCount, noMaterialCount, shadowOnlyCount));
             }
             catch (Exception e)
             {

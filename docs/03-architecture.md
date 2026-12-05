@@ -216,6 +216,9 @@ debugColor(center, sky)
 - `MaskDebug` 每 300 帧扫描一次“视锥内、enabled 但未注册”的 renderer：
   - 非灯光示例、灯光示例、ignored-scene 示例分开输出；
   - 额外输出 Billboard/Sprite 等非 Mesh/Skinned 类型直方图；
+  - 对未注册的 Mesh/Skinned 用 `SolidClassifier` 再判一次材质，输出
+    `solid-unregistered`（有 solid 材质却没进 registry，真正的注册漏洞）、
+    `transparent`（透明/decal，预期）、`no-materials`、`shadow-only` 计数与示例；
   - 示例带 `lod` 标记，便于发现某 LOD 等级的 renderer 未注册。
 
 
@@ -255,14 +258,17 @@ debugColor(center, sky)
 - **普通目标**：只要求 `renderer.enabled`，再用主相机 `GeometryUtility`
   视锥平面判断（MeshRenderer 用扫描时缓存的网格包围球，Skinned/静态合批
   用 `Renderer.bounds`）。
-- **LODGroup 目标**：每个 group 只画**一个**等级：
-  - 优先用“已注册且当前 `enabled` 的最高细节等级”，与 Unity 当前渲染的等级一致；
-  - 若 Unity 选择的等级未被注册（材质被判为透明/代理，或不是 `MeshRenderer`），
-    回退到已注册的最低索引等级（通常是 LOD0），保证覆盖；
-  - 若整个 group 被 LOD 距离剔除（所选 renderer 未 enabled 且组内没有任何
-    `isVisible` 等级），跳过，避免把远景已剔除的几何画回来；
-  - 选中的等级只用视锥判断，不看 `enabled`/`isVisible`，所以同一对象在近景、
-    远景、侧视、俯视下始终有 mask。
+- **LODGroup 目标**：
+  - **有 `OwnerUnit` 的单位/建筑单位**：绘制该组**所有已注册且激活的等级**。
+    各等级共享同一轮廓，并集仍是同一物体；这样不依赖 Unity 选中哪个等级，
+    也不依赖某个等级的部分 submesh 是否被 `SolidClassifier` 接受。
+  - **静态地图目标**：每个 group 只画**一个**等级：
+    优先用“已注册且当前 `enabled` 的最高细节等级”，与 Unity 当前渲染的等级一致；
+    若 Unity 选择的等级未被注册，回退到已注册的最低索引等级（通常 LOD0）；
+    若整个 group 被 LOD 距离剔除（所选 renderer 未 enabled 且组内没有任何
+    `isVisible` 等级），跳过，避免把远景已剔除的几何画回来。
+  - 单位等级只用视锥判断，静态等级在不依赖 `enabled`/`isVisible` 时也用视锥；
+    所以同一对象在近景、远景、侧视、俯视下都有 mask。
 - 代价：远景也会画 LOD0 几何，mask 顶点开销高于 Unity 当前 LOD；
   但保证覆盖，且不会让非激活 LOD 污染深度。
 - 注册仍由 `TargetRegistry` 决定；未注册的对象不会被画。
@@ -307,9 +313,11 @@ debugColor(center, sky)
    两辆同阵营坦克、两栋同为 Static 的建筑贴在一起时只画外轮廓，不画接缝；
    这是 mask 边界法的固有限制。轮廓本身**不再依赖深度跳变**，
    因此不会再出现“深度接近时整条轮廓消失”的闪烁。
-4. **LOD**：静态扫描包含所有 LOD 级别；mask 每个 LODGroup 只画**一个**已注册的
-   等级（优先 Unity 当前 enabled 的等级，缺失时回退到最低索引等级）。
-   远景使用 LOD0 会增加顶点/批次开销，但避免非激活 LOD 写入深度遮挡真实物体。
+4. **LOD**：静态扫描包含所有 LOD 级别。静态目标每个 LODGroup 只画**一个**已注册的
+   等级（优先 Unity 当前 enabled 的等级，缺失时回退到最低索引等级）；单位/建筑单位
+   画该组**所有已注册且激活的等级**，以消除“Unity 选中的等级只有部分 submesh 被注册”
+   造成的机体缺块。远景使用高细节等级会增加顶点/批次开销，但避免非激活 LOD
+   写入深度遮挡真实物体。
 5. **合并网格**：地图上合并的整片城市网格无法拆成单栋，只能得到合并轮廓。
 6. **相机深度不使用**：因此水下、后处理深度相关特性不参与 VISR；这也是 MSAA 问题的规避手段。
 7. **中心角度限制是透视近似**：按相机垂直 FOV + 宽高比重建方向，不处理镜头位移、
