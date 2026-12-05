@@ -150,11 +150,6 @@ namespace NOVISR.UI
                     config.MaskAll.Value = maskAll;
                 y += 24f;
 
-                bool maskNoDepth = GUI.Toggle(new Rect(16f, y, 200f, 22f), config.MaskNoDepth.Value, " MaskNoDepth");
-                if (maskNoDepth != config.MaskNoDepth.Value)
-                    config.MaskNoDepth.Value = maskNoDepth;
-                y += 26f;
-
                 DrawMaskLegend(new Rect(16f, y, 190f, DebugLabels.Length * 16f + 12f));
             }
         }

@@ -211,8 +211,9 @@ debugColor(center, sky)
 - `_SrcBlend/_DstBlend/_DebugMode` 与 `_MaskSchema` 一起做 DLL/bundle 兼容检查。
 - `99. Debug/MaskAll=true`：忽略视锥和 LOD 剔除，把**所有已注册**目标画进 mask。
   用于区分“已注册但被剔除”与“根本没注册”。
-- `99. Debug/MaskNoDepth=true`：mask 前清空 VISR 深度，绕过 ZTest。
-  用于区分“已提交但被深度预通道遮挡”与“mask 根本没画到”。
+- 深度与 mask 在**同一次 MRT 绘制**中写入（`SV_Target0` = 线性深度，
+  `SV_Target1` = 类别），不存在“深度预通道有几何、mask 通道没有”的可能；
+  因此不再提供 `MaskNoDepth` 诊断开关。
 - `MaskDebug` 每 300 帧扫描一次“视锥内、enabled 但未注册”的 renderer：
   - 非灯光示例、灯光示例、ignored-scene 示例分开输出；
   - 额外输出 Billboard/Sprite 等非 Mesh/Skinned 类型直方图；
@@ -287,7 +288,7 @@ debugColor(center, sky)
 | 材质判定 | 每个 `Material` 只算一次，字典缓存 |
 | mask 绘制 | 按 (mesh, submesh, category) 实例化，每批 ≤1023 |
 | CPU | 每帧只收集 Unity 可见目标与打包矩阵；无 `GetComponentsInChildren`、无 `GetTag`、无 `Shader.Find` |
-| GPU | 深度预通道只写 R + depth；mask 单通道 R8 一次清屏 |
+| GPU | 深度 + 类别由同一次 MRT 绘制写入（R32F + R8），无独立 mask 实体 pass；mask 单通道 R8 一次清屏 |
 | 分辨率 | 全分辨率（跟随 `cameraTargetDescriptor`，与 render scale 一致） |
 | 透明 | 不写深度、不进 mask，不产生额外 pass |
 

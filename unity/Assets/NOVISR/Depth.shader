@@ -1,8 +1,15 @@
 Shader "Hidden/NOVISR/Depth"
 {
-    // Linear eye depth prepass. This is the ONLY depth source used by VISR:
-    // the mask pass depth-tests against this attachment, and the composite
-    // samples the RFloat colour for sky detection.
+    // Linear eye depth prepass, combined with the category mask via MRT.
+    // Target 0 (RFloat) = eye depth. Target 1 (R8) = VisrCategory / 255.
+    // Writing both from the same fragment guarantees that every submitted solid
+    // surface produces a mask value; there is no second depth-tested pass that
+    // can disagree with this depth buffer.
+    Properties
+    {
+        _MaskValue ("Mask Value", Float) = 0
+    }
+
     SubShader
     {
         Tags { "RenderType" = "Opaque" "Queue" = "Geometry" }
@@ -22,6 +29,8 @@ Shader "Hidden/NOVISR/Depth"
             #pragma multi_compile_instancing
             #include "UnityCG.cginc"
 
+            float _MaskValue;
+
             struct appdata
             {
                 float4 vertex : POSITION;
@@ -34,6 +43,12 @@ Shader "Hidden/NOVISR/Depth"
                 float depth : TEXCOORD0;
             };
 
+            struct fragOut
+            {
+                float4 depth : SV_Target0;
+                float4 mask : SV_Target1;
+            };
+
             v2f vert(appdata v)
             {
                 v2f o;
@@ -43,9 +58,12 @@ Shader "Hidden/NOVISR/Depth"
                 return o;
             }
 
-            float frag(v2f i) : SV_Target
+            fragOut frag(v2f i)
             {
-                return i.depth;
+                fragOut o;
+                o.depth = float4(i.depth, 0.0, 0.0, 1.0);
+                o.mask = float4(_MaskValue, 0.0, 0.0, 1.0);
+                return o;
             }
             ENDCG
         }

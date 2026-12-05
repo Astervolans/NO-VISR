@@ -82,9 +82,7 @@ namespace NOVISR.Rendering
         }
 
         private readonly Dictionary<BatchKey, Batch> _batches = new Dictionary<BatchKey, Batch>(1024);
-        private readonly Dictionary<BatchKey, Batch> _depthBatches = new Dictionary<BatchKey, Batch>(1024);
         private readonly List<Batch> _activeBatches = new List<Batch>(512);
-        private readonly List<Batch> _activeDepthBatches = new List<Batch>(512);
         private readonly List<DirectDraw> _directDraws = new List<DirectDraw>(256);
         private readonly Matrix4x4[] _instanceChunk = new Matrix4x4[InstanceLimit];
 
@@ -146,9 +144,7 @@ namespace NOVISR.Rendering
         internal void Reset()
         {
             _batches.Clear();
-            _depthBatches.Clear();
             _activeBatches.Clear();
-            _activeDepthBatches.Clear();
             _directDraws.Clear();
             _visibleCount = 0;
             _partCount = 0;
@@ -163,15 +159,7 @@ namespace NOVISR.Rendering
                 b.Active = false;
             }
 
-            for (int i = 0; i < _activeDepthBatches.Count; i++)
-            {
-                Batch db = _activeDepthBatches[i];
-                db.Matrices.Clear();
-                db.Active = false;
-            }
-
             _activeBatches.Clear();
-            _activeDepthBatches.Clear();
             _directDraws.Clear();
             _visibleCount = 0;
             _partCount = 0;
@@ -544,8 +532,6 @@ namespace NOVISR.Rendering
             int meshId = part.Mesh.GetInstanceID();
             AddToBatch(_batches, _activeBatches, new BatchKey(meshId, part.Submesh, (int)category),
                 part.Mesh, part.Submesh, category, matrix);
-            AddToBatch(_depthBatches, _activeDepthBatches, new BatchKey(meshId, part.Submesh, 0),
-                part.Mesh, part.Submesh, VisrCategory.None, matrix);
         }
 
         private static void AddToBatch(
@@ -577,31 +563,18 @@ namespace NOVISR.Rendering
             }
         }
 
-        internal void DrawDepth(CommandBuffer cmd, Material depthMaterial)
+        internal void DrawCombined(CommandBuffer cmd, Material[] depthMaterials)
         {
-            if (depthMaterial == null)
+            if (depthMaterials == null)
                 return;
 
-            DrawBatches(cmd, _activeDepthBatches, depthMaterial, null);
-        }
-
-        internal void Draw(CommandBuffer cmd, Material[] maskMaterials)
-        {
-            if (maskMaterials == null)
-                return;
-
-            DrawBatches(cmd, _activeBatches, null, maskMaterials);
-        }
-
-        private void DrawBatches(CommandBuffer cmd, List<Batch> batches, Material overrideMaterial, Material[] maskMaterials)
-        {
-            for (int i = 0; i < batches.Count; i++)
+            for (int i = 0; i < _activeBatches.Count; i++)
             {
-                Batch batch = batches[i];
+                Batch batch = _activeBatches[i];
                 if (batch.Mesh == null)
                     continue;
 
-                Material material = overrideMaterial ?? maskMaterials[(int)batch.Category];
+                Material material = depthMaterials[(int)batch.Category];
                 if (material == null)
                     continue;
 
@@ -628,7 +601,7 @@ namespace NOVISR.Rendering
                 if (draw.Renderer == null)
                     continue;
 
-                Material material = overrideMaterial ?? maskMaterials[(int)draw.Category];
+                Material material = depthMaterials[(int)draw.Category];
                 if (material == null)
                     continue;
 

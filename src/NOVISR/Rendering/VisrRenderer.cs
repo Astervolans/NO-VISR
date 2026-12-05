@@ -28,7 +28,7 @@ namespace NOVISR.Rendering
     internal sealed class VisrRenderer : IDisposable
     {
         private const float FarSentinel = 1000000f;
-        private const float MaskSchemaVersion = 2f;
+        private const float MaskSchemaVersion = 3f;
 
         private static readonly string[] RequiredCompositeProperties =
         {
@@ -50,7 +50,7 @@ namespace NOVISR.Rendering
         private readonly VisrTargets _targets = new VisrTargets();
         private readonly ShaderBundle _bundle = new ShaderBundle();
 
-        private Material _depthMaterial;
+        private Material[] _depthMaterials;
         private Material _compositeMaterial;
         private Material[] _maskMaterials;
         private Mesh _fullscreenQuad;
@@ -102,8 +102,14 @@ namespace NOVISR.Rendering
             if (!_bundle.Load(ShaderBundle.PluginDirectory()))
                 return;
 
-            _depthMaterial = NewMaterial(_bundle.DepthShader, "NOVISR Depth");
-            _depthMaterial.enableInstancing = true;
+            _depthMaterials = new Material[(int)VisrCategory.Count];
+            for (int i = 0; i < _depthMaterials.Length; i++)
+            {
+                Material material = NewMaterial(_bundle.DepthShader, "NOVISR Depth " + (VisrCategory)i);
+                material.SetFloat(ShaderIds.MaskValue, i / 255f);
+                material.enableInstancing = true;
+                _depthMaterials[i] = material;
+            }
 
             _maskMaterials = new Material[(int)VisrCategory.Count];
             for (int i = 0; i < _maskMaterials.Length; i++)
@@ -356,35 +362,38 @@ namespace NOVISR.Rendering
 
         private void RenderDepthPrepass(CommandBuffer cmd)
         {
-            // Render the depth prepass strictly from the classified solid batcher so
-            // Depth and Mask contain identical geometry and non-solid transparent,
-            // particle, cloud, or proxy materials never enter VISR depth.
+            // One MRT draw writes linear depth (R32F) and the category mask (R8)
+            // from the same fragment. There is no second depth-tested mask pass,
+            // so submitted geometry can never be lost to a depth mismatch between
+            // two separately drawn passes.
             cmd.SetRenderTarget(_targets.Depth.colorBuffer, _targets.Depth.depthBuffer);
             cmd.ClearRenderTarget(true, true, new Color(FarSentinel, 0f, 0f, 1f));
-            _batcher.DrawDepth(cmd, _depthMaterial);
+
+            cmd.SetRenderTarget(_targets.Mask.colorBuffer);
+            cmd.ClearRenderTarget(false, true, Color.clear);
+
+            RenderTargetIdentifier[] colors =
+            {
+                _targets.Depth.colorBuffer,
+                _targets.Mask.colorBuffer,
+            };
+            cmd.SetRenderTarget(colors, _targets.Depth.depthBuffer);
+            _batcher.DrawCombined(cmd, _depthMaterials);
         }
 
         private void RenderMask(CommandBuffer cmd, Camera camera, ScriptableRenderer renderer)
         {
+            // Solid mask values were already written by the depth prepass MRT.
+            // Only the water surface still needs a separate draw (it is not part
+            // of the solid target set).
             cmd.SetRenderTarget(_targets.Mask.colorBuffer, _targets.Depth.depthBuffer);
-            cmd.ClearRenderTarget(false, true, Color.clear);
-
-            if (_config.MaskDebug.Value && _config.MaskNoDepth.Value)
-            {
-                // Diagnostic: bypass mask ZTest against the VISR depth prepass.
-                // The RFloat colour (used for sky/coast detection) is unaffected.
-                cmd.ClearRenderTarget(true, false, Color.clear);
-            }
-
-            _batcher.Draw(cmd, _maskMaterials);
-
             DrawWater(cmd, camera, _maskMaterials[(int)VisrCategory.Water]);
 
-            // Write water-surface linear depth after the solid mask pass so coastlines
+            // Write water-surface linear depth after the solid pass so coastlines
             // can distinguish true shorelines (terrain touching water) from ridges
             // silhouetted against distant ocean without risking water/seabed Z-fighting.
             cmd.SetRenderTarget(_targets.Depth.colorBuffer, _targets.Depth.depthBuffer);
-            DrawWater(cmd, camera, _depthMaterial);
+            DrawWater(cmd, camera, _depthMaterials[(int)VisrCategory.Water]);
 
             RestoreCameraTarget(cmd, renderer);
         }
@@ -550,7 +559,13 @@ namespace NOVISR.Rendering
                 _registered = false;
             }
 
-            DestroySafe(_depthMaterial);
+            if (_depthMaterials != null)
+            {
+                for (int i = 0; i < _depthMaterials.Length; i++)
+                    DestroySafe(_depthMaterials[i]);
+                _depthMaterials = null;
+            }
+
             DestroySafe(_compositeMaterial);
             DestroySafe(_fullscreenQuad);
             DestroySafe(_fullscreenQuadFlipped);

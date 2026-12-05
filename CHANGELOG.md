@@ -3,6 +3,33 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.12 — 2026-12-06
+
+修复“dump 显示 `batched=29`、画面却没有 mask”的绘制/深度不一致。
+
+### 原因
+
+- 旧管线分两次绘制：深度预通道写 `Depth` RT 的 depth，mask 通道再以
+  `LDepth.colorBuffer + Depth.depthBuffer` 组合做 `ZTest LEqual`；
+- 只要两次绘制/绑定在某个 GPU/URP 状态下出现差异，就会出现“几何提交了、
+  mask 却没有像素”，且表现为按对象、按距离/角度随机缺失；
+- `MaskAll` 增加深度内容却不一定增加对应 mask，符合这个机理。
+
+### 修复
+
+- `Depth.shader` 改为 **MRT**：同一个片段同时输出
+  `SV_Target0`（R32F 线性深度）与 `SV_Target1`（R8 类别）；
+- 深度预通道一次绘制同时写入 `Depth` 与 `Mask`，不再有第二次 mask 实体绘制，
+  不存在两次绘制/两个 RT 的深度不一致；
+- 水面仍单独写 mask 与 depth；静态/单位 LOD 选择逻辑不变；
+- 删除 `MaskNoDepth`（合并绘制后无意义），`MaskAll` 保留；
+- `_MaskSchema` 升到 3，旧 bundle 会被 DLL 明确拒绝，避免混用。
+
+### 验证
+
+- `dotnet build`：0 警告 0 错误；Unity shader bundle 构建成功。
+- 未部署、未启动游戏。
+
 ## 0.2.11 — 2026-12-06
 
 单位导出现在给出“是否真正进入 mask 批次”的直接证据，并把两个诊断开关做成面板按钮。

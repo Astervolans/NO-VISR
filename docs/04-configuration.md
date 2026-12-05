@@ -78,15 +78,14 @@
 | --- | --- | --- |
 | `MaskDebug` | `false` | 用半透明彩色覆盖显示 VISR mask 的类别；需要 VISR 激活 |
 | `MaskAll` | `false` | 诊断：忽略视锥和 LOD 剔除，把所有已注册目标画进 mask；需 MaskDebug |
-| `MaskNoDepth` | `false` | 诊断：mask 前清空 VISR 深度，绕过深度测试；需 MaskDebug |
 | `ExportUnitsKey` | `F8` | 手动导出完整单位列表（按距离从近到远）；MASK DEBUG 面板也有按钮 |
 
 诊断流程：
 
-1. 正常 MaskDebug：缺失对象无色 → 看日志的 `UNREGISTERED in view`；若示例就是该对象，问题在注册。
+1. 正常 MaskDebug：缺失对象无色 → 看日志的 `UNREGISTERED in view` 与 `F8` 导出的
+   `batched/layer/cockpit`；若示例就是该对象，问题在注册。
 2. 开 `MaskAll`：对象出现 → 已注册，问题在视锥/LOD 剔除；
    仍不出现 → 未注册/不支持/绘制失败。
-3. 开 `MaskNoDepth`：对象出现 → 被 VISR 深度预通道遮挡（ZTest）；仍不出现 → mask 几何未提交。
 
 开启后：
 
@@ -106,7 +105,7 @@
   - `transparent` / `no-materials` / `shadow-only`：预期不注册的情况。
   若这些示例就是缺 mask 的对象，问题在注册侧而不是剔除。
 - `VISR mask units skipped` 不再每帧输出。改用 **手动单位导出**：
-  - `MASK DEBUG` 面板新增 `MaskAll`、`MaskNoDepth` 复选框与
+  - `MASK DEBUG` 面板新增 `MaskAll` 复选框与
     `Export unit list (near->far)` 按钮，可直接在游戏内切换/导出；
   - 按 `ExportUnitsKey`（默认 `F8`），或点 MASK DEBUG 面板上的
     `Export unit list (near->far)`；
@@ -119,7 +118,8 @@
     `screen`/`uv`（单位中心是否在屏幕内及视口坐标）、
     LOD 组/等级/注册等级/enabled 等级、solid 未注册 renderer 数；
   - `batched=0` 但 `entries>0`：dump 看到条目，mask 批次却没提交（层/座舱/视锥）；
-  - `batched>0` 仍看不到颜色：问题在深度测试或合成，用面板上的 `MaskNoDepth` 验证；
+  - `batched>0` 仍看不到颜色：问题在绘制/合成；0.2.12 起深度与类别已合并为
+    同一次 MRT 绘制，可再用导出的 `screen/uv` 看是否在屏幕内。
   - 对有缺口的单位追加 `partLookup`/weapon 数量、`maxRadius`，以及最多 24 个
     未注册 renderer 名称（`SOLID(unregistered)` / `transparent` / `inactive` /
     `disabled` / `lod`）。
