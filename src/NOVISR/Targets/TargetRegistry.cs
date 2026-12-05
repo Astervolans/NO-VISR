@@ -426,6 +426,46 @@ namespace NOVISR.Targets
 
             int unregisteredSolid = 0;
             List<string> details = null;
+            if (distance <= 1000f && entries.Length > 0)
+            {
+                details = new List<string>(entries.Length + 8);
+                int shown = Math.Min(entries.Length, 80);
+                for (int i = 0; i < shown; i++)
+                {
+                    TargetEntry entry = entries[i];
+                    if (entry == null)
+                        continue;
+
+                    bool drawn = false;
+                    try
+                    {
+                        drawn = Plugin.Renderer != null && Plugin.Renderer.Batcher.WasDrawn(entry);
+                    }
+                    catch
+                    {
+                        // Renderer shutting down.
+                    }
+
+                    string meshKind = entry.Parts != null && entry.Parts.Length > 0 &&
+                                      entry.Parts[0].Mesh == null
+                        ? "direct"
+                        : "mesh";
+
+                    details.Add(string.Format(
+                        "      e{0} '{1}' lvl={2} cat={3} en={4} act={5} frust={6} draw={7} parts={8} {9}",
+                        i,
+                        entry.Renderer != null ? entry.Renderer.gameObject.name : "?",
+                        LowestSetBit(entry.Lod.LodMask),
+                        entry.Category,
+                        entry.Renderer != null && entry.Renderer.enabled ? 1 : 0,
+                        entry.Renderer != null && entry.Renderer.gameObject.activeInHierarchy ? 1 : 0,
+                        planes == null || EntryInFrustum(entry, planes) ? 1 : 0,
+                        drawn ? 1 : 0,
+                        entry.Parts != null ? entry.Parts.Length : 0,
+                        meshKind));
+                }
+            }
+
             try
             {
                 Renderer[] renderers = unit.GetComponentsInChildren<Renderer>(true);
@@ -531,7 +571,7 @@ namespace NOVISR.Targets
             bool hasGap = group == null || entries.Length == 0 || !valid || !hasCategory || unregisteredSolid > 0;
 
             string detailText = null;
-            if (hasGap)
+            if (hasGap || details != null)
             {
                 StringBuilder detailBuilder = new StringBuilder(256);
                 detailBuilder.Append("    parts=").Append(unit.partLookup != null ? unit.partLookup.Count : 0);
@@ -599,6 +639,17 @@ namespace NOVISR.Targets
                 return true;
 
             return GeometryUtility.TestPlanesAABB(planes, bounds);
+        }
+
+        private static int LowestSetBit(uint mask)
+        {
+            for (int i = 0; i < 32; i++)
+            {
+                if ((mask & (1u << i)) != 0u)
+                    return i;
+            }
+
+            return -1;
         }
 
         private static int CountBits(uint value)

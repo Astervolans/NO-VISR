@@ -122,7 +122,10 @@
     同一次 MRT 绘制，可再用导出的 `screen/uv` 看是否在屏幕内。
   - 对有缺口的单位追加 `partLookup`/weapon 数量、`maxRadius`，以及最多 24 个
     未注册 renderer 名称（`SOLID(unregistered)` / `transparent` / `inactive` /
-    `disabled` / `lod`）。
+    `disabled` / `lod`）；
+  - 距离 ≤1 km 的单位额外输出**逐 entry 行**：
+    `eN '名字' lvl=.. cat=.. en=.. act=.. frust=.. draw=.. parts=.. mesh|direct`，
+    `draw=1` 表示该 entry 在最近一帧确实进入了 mask 批次。
 - 颜色对应：
 
   | 颜色 | 含义 |

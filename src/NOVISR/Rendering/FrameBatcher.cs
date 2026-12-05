@@ -114,6 +114,9 @@ namespace NOVISR.Rendering
         private int _lodPartialExampleCount;
         private int _unboundLodEntries;
         private int _drawnLodEntries;
+        private readonly Dictionary<Unit, bool> _unitInFrustum = new Dictionary<Unit, bool>(256);
+        private readonly Dictionary<Unit, float> _unitRadius = new Dictionary<Unit, float>(256);
+        private readonly HashSet<TargetEntry> _drawnEntries = new HashSet<TargetEntry>();
         private readonly int[] _visibleByCategory = new int[(int)VisrCategory.Count];
         private readonly Dictionary<Unit, int> _drawnPartsByUnit = new Dictionary<Unit, int>(256);
         private bool _collectUnitStats;
@@ -122,6 +125,11 @@ namespace NOVISR.Rendering
         {
             parts = 0;
             return unit != null && _drawnPartsByUnit.TryGetValue(unit, out parts);
+        }
+
+        internal bool WasDrawn(TargetEntry entry)
+        {
+            return entry != null && _drawnEntries.Contains(entry);
         }
 
         internal int VisibleCount => _visibleCount;
@@ -184,6 +192,8 @@ namespace NOVISR.Rendering
             _ignoreUnityVisibility = ignoreUnityVisibility;
             _collectUnitStats = collectUnitStats;
             _drawnPartsByUnit.Clear();
+            _drawnEntries.Clear();
+            _unitInFrustum.Clear();
 
             GeometryUtility.CalculateFrustumPlanes(camera, _frustumPlanes);
 
@@ -194,6 +204,7 @@ namespace NOVISR.Rendering
             AccumulateLods(registry.Statics);
             AccumulateLods(registry.Units);
             ResolvePreferredLods();
+            ComputeUnitFrustum(registry.Units);
 
             AddEntries(registry.Statics);
             AddEntries(registry.Units);
@@ -278,6 +289,74 @@ namespace NOVISR.Rendering
             }
         }
 
+        /// <summary>
+        /// Unit parts use one frustum test per unit (centre + unit radius) instead
+        /// of a per-renderer test. Individual part bounds can reject a part that is
+        /// still on screen (stale skinned bounds, animated pivots), which makes the
+        /// ship lose mask pieces one by one while the camera moves.
+        /// </summary>
+        private void ComputeUnitFrustum(IReadOnlyList<TargetEntry> units)
+        {
+            _unitRadius.Clear();
+
+            for (int i = 0; i < units.Count; i++)
+            {
+                TargetEntry entry = units[i];
+                if (entry == null || entry.OwnerUnit == null)
+                    continue;
+
+                Unit unit = entry.OwnerUnit;
+                _unitRadius.TryGetValue(unit, out float radius);
+                radius = Mathf.Max(radius, entry.GroupRadius * 1.05f);
+
+                if (entry.BoundingRadius > 0.0001f && entry.Transform != null)
+                {
+                    Vector3 partCenter = entry.Transform.TransformPoint(entry.LocalCenter);
+                    Vector3 unitCenter = unit.transform != null ? unit.transform.position : partCenter;
+                    radius = Mathf.Max(radius, (partCenter - unitCenter).magnitude + entry.BoundingRadius);
+                }
+                else if (entry.Renderer != null)
+                {
+                    Bounds bounds = entry.Renderer.bounds;
+                    Vector3 unitCenter = unit.transform != null ? unit.transform.position : bounds.center;
+                    radius = Mathf.Max(radius,
+                        (bounds.center - unitCenter).magnitude + bounds.extents.magnitude);
+                }
+
+                _unitRadius[unit] = radius;
+            }
+
+            foreach (KeyValuePair<Unit, float> pair in _unitRadius)
+            {
+                Unit unit = pair.Key;
+                if (unit == null)
+                    continue;
+
+                Vector3 center = unit.transform != null ? unit.transform.position : Vector3.zero;
+                float radius = pair.Value > 0.0001f ? pair.Value : 1f;
+                _unitInFrustum[unit] = SphereInFrustum(center, radius);
+            }
+        }
+
+        private bool SphereInFrustum(Vector3 center, float radius)
+        {
+            for (int i = 0; i < _frustumPlanes.Length; i++)
+            {
+                if (_frustumPlanes[i].GetDistanceToPoint(center) < -radius)
+                    return false;
+            }
+
+            return true;
+        }
+
+        private bool UnitInFrustum(Unit unit, TargetEntry entry)
+        {
+            if (unit != null && _unitInFrustum.TryGetValue(unit, out bool visible))
+                return visible;
+
+            return FrustumTest(entry);
+        }
+
         private static int CountLevels(Renderer[][] levels)
         {
             if (levels == null)
@@ -331,6 +410,9 @@ namespace NOVISR.Rendering
                 _visibleCount++;
                 if ((uint)entry.Category < (uint)_visibleByCategory.Length)
                     _visibleByCategory[(int)entry.Category]++;
+
+                if (_collectUnitStats)
+                    _drawnEntries.Add(entry);
 
                 if (_collectUnitStats && entry.OwnerUnit != null)
                 {
@@ -393,7 +475,7 @@ namespace NOVISR.Rendering
                     if (_ignoreUnityVisibility)
                         return true;
 
-                    if (!FrustumTest(entry))
+                    if (!UnitInFrustum(entry.OwnerUnit, entry))
                     {
                         _skipFrustum++;
                         return Skip("frustum");
@@ -445,6 +527,17 @@ namespace NOVISR.Rendering
 
             if (_ignoreUnityVisibility)
                 return true;
+
+            if (entry.OwnerUnit != null)
+            {
+                if (!UnitInFrustum(entry.OwnerUnit, entry))
+                {
+                    _skipFrustum++;
+                    return Skip("frustum");
+                }
+
+                return true;
+            }
 
             if (!FrustumTest(entry))
             {

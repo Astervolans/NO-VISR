@@ -268,8 +268,9 @@ debugColor(center, sky)
     若 Unity 选择的等级未被注册，回退到已注册的最低索引等级（通常 LOD0）；
     若整个 group 被 LOD 距离剔除（所选 renderer 未 enabled 且组内没有任何
     `isVisible` 等级），跳过，避免把远景已剔除的几何画回来。
-  - 单位等级只用视锥判断，静态等级在不依赖 `enabled`/`isVisible` 时也用视锥；
-    所以同一对象在近景、远景、侧视、俯视下都有 mask。
+  - 单位等级不再逐 entry 判断视锥：以 `unit.transform.position` 为中心、覆盖该单位
+    所有 entry 的半径做**整单位视锥测试**，整船在视锥内时所有部件/等级一起提交，
+    避免镜头转动时部件逐个消失；静态等级仍逐 entry 判断。
 - 代价：远景也会画 LOD0 几何，mask 顶点开销高于 Unity 当前 LOD；
   但保证覆盖，且不会让非激活 LOD 污染深度。
 - 注册仍由 `TargetRegistry` 决定；未注册的对象不会被画。
