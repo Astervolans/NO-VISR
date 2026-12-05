@@ -3,6 +3,25 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.23 — 2026-12-06
+
+根据 ForceUnits 截图（方片在船位置、船体不出现），继续查“船体网格绘制本身”。
+
+- dump 的逐 entry 行新增：
+  - `scale=(x,y,z)`：`entry.Transform.lossyScale`（判断是否被游戏缩放到 0）；
+  - `sub=子网格/子网格数`：判断 `DrawMesh` 的子网格索引是否越界。
+- `FrameBatcher` 统计绘制跳过：
+  - `nullMesh`：`batch.Mesh` 已销毁/为空；
+  - `badSubmesh`：子网格索引 ≥ `mesh.subMeshCount`；
+  - `degenerate`：矩阵 `lossyScale` ≈ 0；
+  - 每 120 帧输出在 `VISR mask cull: ... drawSkips: ...`。
+- `batch.Mesh`/子网格在执行绘制前显式校验，不再静默提交。
+
+### 验证
+
+- `dotnet build`：0 警告 0 错误。
+- 未部署、未启动游戏。
+
 ## 0.2.22 — 2026-12-06
 
 `ForceUnits` 仍不显示整船后，加入**独立位置标记**，用来区分“矩阵/坐标不对”与“网格没画出来”。

@@ -116,6 +116,9 @@ namespace NOVISR.Rendering
         private int _lodPartialExampleCount;
         private int _unboundLodEntries;
         private int _drawnLodEntries;
+        private int _skippedNullMesh;
+        private int _skippedBadSubmesh;
+        private int _skippedDegenerateMatrix;
         private readonly Dictionary<Unit, bool> _unitInFrustum = new Dictionary<Unit, bool>(256);
         private readonly Dictionary<Unit, float> _unitRadius = new Dictionary<Unit, float>(256);
         private readonly HashSet<TargetEntry> _drawnEntries = new HashSet<TargetEntry>();
@@ -150,6 +153,12 @@ namespace NOVISR.Rendering
         internal int LodPartialGroups => _lodPartialGroups;
         internal int UnboundLodEntries => _unboundLodEntries;
         internal int DrawnLodEntries => _drawnLodEntries;
+
+        internal string FormatDrawSkips()
+        {
+            return string.Format("nullMesh={0}, badSubmesh={1}, degenerate={2}",
+                _skippedNullMesh, _skippedBadSubmesh, _skippedDegenerateMatrix);
+        }
 
         internal void Reset()
         {
@@ -187,6 +196,9 @@ namespace NOVISR.Rendering
             _lodPartialExampleCount = 0;
             _unboundLodEntries = 0;
             _drawnLodEntries = 0;
+            _skippedNullMesh = 0;
+            _skippedBadSubmesh = 0;
+            _skippedDegenerateMatrix = 0;
             Array.Clear(_visibleByCategory, 0, _visibleByCategory.Length);
 
             _cullingMask = camera.cullingMask;
@@ -613,6 +625,12 @@ namespace NOVISR.Rendering
         {
             _partCount++;
 
+            if (matrix.lossyScale.sqrMagnitude <= 0.0000001f)
+            {
+                _skippedDegenerateMatrix++;
+                return;
+            }
+
             if (part.Mesh == null)
             {
                 _directDraws.Add(new DirectDraw
@@ -669,8 +687,20 @@ namespace NOVISR.Rendering
             for (int i = 0; i < _activeBatches.Count; i++)
             {
                 Batch batch = _activeBatches[i];
-                if (!batch.UnitOwned || batch.Mesh == null)
+                if (!batch.UnitOwned)
                     continue;
+
+                if (batch.Mesh == null)
+                {
+                    _skippedNullMesh++;
+                    continue;
+                }
+
+                if (batch.Submesh < 0 || batch.Submesh >= batch.Mesh.subMeshCount)
+                {
+                    _skippedBadSubmesh++;
+                    continue;
+                }
 
                 Material material = maskMaterials[(int)batch.Category];
                 if (material == null)
@@ -716,7 +746,16 @@ namespace NOVISR.Rendering
             {
                 Batch batch = _activeBatches[i];
                 if (batch.Mesh == null)
+                {
+                    _skippedNullMesh++;
                     continue;
+                }
+
+                if (batch.Submesh < 0 || batch.Submesh >= batch.Mesh.subMeshCount)
+                {
+                    _skippedBadSubmesh++;
+                    continue;
+                }
 
                 Material material = depthMaterials[(int)batch.Category];
                 if (material == null)

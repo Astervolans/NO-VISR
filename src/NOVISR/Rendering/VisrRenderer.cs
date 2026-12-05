@@ -426,12 +426,12 @@ namespace NOVISR.Rendering
                         _batcher.EntryCount, _registry.TerrainCount, _registry.StaticCount,
                         _registry.UnitCount, _registry.UnitGroupCount, _batcher.FormatCategoryCounts()));
                     Log.Always(string.Format(
-                        "VISR mask cull: lodGroups={0}, fallback={1}, partial={2} [{3}], unbound={4}, lodDrawn={5}; skipped: disabled={6}, inactive={7}, layer={8}, cockpit={9}, otherLod={10}, frustum={11}.",
+                        "VISR mask cull: lodGroups={0}, fallback={1}, partial={2} [{3}], unbound={4}, lodDrawn={5}; skipped: disabled={6}, inactive={7}, layer={8}, cockpit={9}, otherLod={10}, frustum={11}; drawSkips: {12}.",
                         _batcher.LodGroupCount, _batcher.LodFallbackGroups, _batcher.LodPartialGroups,
                         _batcher.FormatPartialLodExamples(), _batcher.UnboundLodEntries,
                         _batcher.DrawnLodEntries, _batcher.SkippedDisabled, _batcher.SkippedInactive,
                         _batcher.SkippedLayer, _batcher.SkippedCockpit, _batcher.SkippedOtherLod,
-                        _batcher.SkippedFrustum));
+                        _batcher.SkippedFrustum, _batcher.FormatDrawSkips()));
                 }
 
                 if (_config.MaskDebug.Value && Time.frameCount % 300 == 0)

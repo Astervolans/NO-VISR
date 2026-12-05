@@ -460,8 +460,17 @@ namespace NOVISR.Targets
                         ? "direct"
                         : "mesh";
 
+                    Vector3 scale = entry.Transform != null ? entry.Transform.lossyScale : Vector3.zero;
+                    Mesh mesh = entry.Parts != null && entry.Parts.Length > 0 ? entry.Parts[0].Mesh : null;
+                    int submesh = entry.Parts != null && entry.Parts.Length > 0 ? entry.Parts[0].Submesh : -1;
+                    int submeshCount = mesh != null ? mesh.subMeshCount : -1;
+                    int vertexCount = mesh != null ? mesh.vertexCount : -1;
+                    int indexCount = -1;
+                    if (mesh != null && submesh >= 0 && submesh < mesh.subMeshCount)
+                        indexCount = (int)mesh.GetIndexCount(submesh);
+
                     details.Add(string.Format(
-                        "      e{0} '{1}' lvl={2} cat={3} en={4} act={5} frust={6} draw={7} parts={8} {9}",
+                        "      e{0} '{1}' lvl={2} cat={3} en={4} act={5} frust={6} draw={7} parts={8} {9} scale=({10:F2},{11:F2},{12:F2}) sub={13}/{14} v={15} i={16}",
                         i,
                         entry.Renderer != null ? entry.Renderer.gameObject.name : "?",
                         LowestSetBit(entry.Lod.LodMask),
@@ -471,7 +480,14 @@ namespace NOVISR.Targets
                         planes == null || EntryInFrustum(entry, planes) ? 1 : 0,
                         drawn ? 1 : 0,
                         entry.Parts != null ? entry.Parts.Length : 0,
-                        meshKind));
+                        meshKind,
+                        scale.x,
+                        scale.y,
+                        scale.z,
+                        submesh,
+                        submeshCount,
+                        vertexCount,
+                        indexCount));
                 }
             }
 
