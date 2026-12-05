@@ -1,11 +1,8 @@
 Shader "Hidden/NOVISR/Mask"
 {
-    // Category mask. The category index is supplied per material as
-    // _MaskValue = index / 255 and is stored in an R8 target.
-    //
-    // ZTest LEqual against the VISR depth prepass preserves normal occlusion by
-    // solid models and terrain. ZWrite On makes the nearest category win when
-    // target parts overlap (units on buildings, water over submerged terrain).
+    // Water-only mask fill. The water surface is drawn BEFORE the solid MRT pass
+    // and never writes depth: solids are always allowed to overwrite water, so a
+    // ship can never disappear behind the ocean plane because of a depth tie.
     Properties
     {
         _MaskValue ("Mask Value", Float) = 0
@@ -18,8 +15,8 @@ Shader "Hidden/NOVISR/Mask"
         Pass
         {
             Name "NOVISR Mask"
-            ZTest LEqual
-            ZWrite On
+            ZTest Always
+            ZWrite Off
             Cull Off
             Blend Off
             ColorMask R

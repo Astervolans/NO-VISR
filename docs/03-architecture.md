@@ -69,10 +69,10 @@ CameraStateManager.mainCamera (Base camera, VISR active)
 ├─ VisrMaskPass
 │    1. targets.Ensure(w, h)                // 全分辨率、非 MSAA
 │    2. depth.Clear(FAR=1e6, depth=1)
-│    3. FrameBatcher.DrawDepth(depth)        // 只画 SolidClassifier 判定的实体
-│    4. mask.Clear(0) ; bind(mask.color, depth.depth)
-│    5. FrameBatcher.Draw(mask)              // 实例化 + DrawRenderer(skinned)
-│    6. water.Draw(mask, Water)             // ZWrite On，最后画
+│    3. mask.Clear(0)
+│    4. water.Draw(mask, Water)             // ZTest Always / ZWrite Off，先画
+│    5. MRT: depth+mask 一次绘制实体          // ZTest LEqual / ZWrite On，后画
+│    6. water.Draw(depth, Water)            // 水面线性深度，最后写
 │    7. restore(cameraColor, cameraDepth)
 │
 └─ VisrCompositePass

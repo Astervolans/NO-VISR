@@ -28,7 +28,7 @@ namespace NOVISR.Rendering
     internal sealed class VisrRenderer : IDisposable
     {
         private const float FarSentinel = 1000000f;
-        private const float MaskSchemaVersion = 3f;
+        private const float MaskSchemaVersion = 4f;
 
         private static readonly string[] RequiredCompositeProperties =
         {
@@ -352,7 +352,7 @@ namespace NOVISR.Rendering
                 CommandBuffer cmd = CommandBufferPool.Get("NOVISR Mask");
                 try
                 {
-                    RenderDepthPrepass(cmd);
+                    RenderDepthPrepass(cmd, camera);
                     RenderMask(cmd, camera, renderer);
                     context.ExecuteCommandBuffer(cmd);
                 }
@@ -400,7 +400,7 @@ namespace NOVISR.Rendering
             }
         }
 
-        private void RenderDepthPrepass(CommandBuffer cmd)
+        private void RenderDepthPrepass(CommandBuffer cmd, Camera camera)
         {
             // One MRT draw writes linear depth (R32F) and the category mask (R8)
             // from the same fragment. There is no second depth-tested mask pass,
@@ -411,6 +411,11 @@ namespace NOVISR.Rendering
 
             cmd.SetRenderTarget(_targets.Mask.colorBuffer);
             cmd.ClearRenderTarget(false, true, Color.clear);
+
+            // Water first, with ZTest Always and ZWrite Off. Solids are drawn
+            // afterwards and therefore always overwrite the water category: a
+            // unit can no longer be hidden by the ocean plane through a depth tie.
+            DrawWater(cmd, camera, _maskMaterials[(int)VisrCategory.Water]);
 
             RenderTargetIdentifier[] colors =
             {
@@ -424,14 +429,8 @@ namespace NOVISR.Rendering
         private void RenderMask(CommandBuffer cmd, Camera camera, ScriptableRenderer renderer)
         {
             // Solid mask values were already written by the depth prepass MRT.
-            // Only the water surface still needs a separate draw (it is not part
-            // of the solid target set).
-            cmd.SetRenderTarget(_targets.Mask.colorBuffer, _targets.Depth.depthBuffer);
-            DrawWater(cmd, camera, _maskMaterials[(int)VisrCategory.Water]);
-
-            // Write water-surface linear depth after the solid pass so coastlines
-            // can distinguish true shorelines (terrain touching water) from ridges
-            // silhouetted against distant ocean without risking water/seabed Z-fighting.
+            // Water depth is written after the solids so coastlines can compare
+            // the water surface against terrain without z-fighting.
             cmd.SetRenderTarget(_targets.Depth.colorBuffer, _targets.Depth.depthBuffer);
             DrawWater(cmd, camera, _depthMaterials[(int)VisrCategory.Water]);
 
