@@ -3,6 +3,22 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.17 — 2026-12-06
+
+改进 dump 的 mask 采样点，避免把“船体旁边的水面”误判成船体 mask。
+
+- 旧版只采单位 pivot；Corvette 这类船的 pivot 在水线附近，采到的常常是 Water(9)；
+- 现在对单位做**多点评测**：pivot 上方 1.5 m + 每个 entry 的包围球中心，
+  逐点投影并做 3×3 邻域，取所有点中的最大值：
+  - `mask=(6,*)`：船体像素是 UnitFriendly；
+  - `mask=(9,*)`：采样点都在水面上或被水面覆盖；
+- `mask` 仍输出 `(正常UV, 垂直翻转UV)` 两个方向。
+
+### 验证
+
+- `dotnet build`：0 警告 0 错误。
+- 未部署、未启动游戏。
+
 ## 0.2.16 — 2026-12-06
 
 修复 mask 回读仍报 `Texture2D.GetPixels32: texture data is either not readable`。

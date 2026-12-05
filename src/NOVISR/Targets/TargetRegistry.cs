@@ -543,10 +543,44 @@ namespace NOVISR.Targets
 
             int maskTop = -1;
             int maskFlip = -1;
-            if (onScreen && maskSampler != null)
+            if (maskSampler != null && camera != null)
             {
-                maskTop = SampleMaskNeighbourhood(maskSampler, viewport.x, viewport.y);
-                maskFlip = SampleMaskNeighbourhood(maskSampler, viewport.x, 1f - viewport.y);
+                maskTop = 0;
+                maskFlip = 0;
+                bool sampled = false;
+
+                Vector3 pivot = unit.transform != null ? unit.transform.position : Vector3.zero;
+                SampleUnitMask(maskSampler, camera, pivot + Vector3.up * 1.5f, ref maskTop, ref maskFlip, ref sampled);
+
+                int limit = Math.Min(entries.Length, 24);
+                for (int i = 0; i < limit; i++)
+                {
+                    TargetEntry entry = entries[i];
+                    if (entry == null)
+                        continue;
+
+                    Vector3 point;
+                    if (entry.BoundingRadius > 0.0001f && entry.Transform != null)
+                    {
+                        point = entry.Transform.TransformPoint(entry.LocalCenter);
+                    }
+                    else if (entry.Renderer != null)
+                    {
+                        point = entry.Renderer.bounds.center;
+                    }
+                    else
+                    {
+                        continue;
+                    }
+
+                    SampleUnitMask(maskSampler, camera, point, ref maskTop, ref maskFlip, ref sampled);
+                }
+
+                if (!sampled)
+                {
+                    maskTop = -1;
+                    maskFlip = -1;
+                }
             }
 
             string line = string.Format(
@@ -608,6 +642,24 @@ namespace NOVISR.Targets
                 Registered = group != null && entries.Length > 0,
                 HasGap = hasGap,
             };
+        }
+
+        private static void SampleUnitMask(
+            Func<Vector2, int> sampler,
+            Camera camera,
+            Vector3 worldPoint,
+            ref int maskTop,
+            ref int maskFlip,
+            ref bool sampled)
+        {
+            Vector3 viewport = camera.WorldToViewportPoint(worldPoint);
+            if (viewport.z <= 0f || viewport.x < 0f || viewport.x > 1f ||
+                viewport.y < 0f || viewport.y > 1f)
+                return;
+
+            sampled = true;
+            maskTop = Math.Max(maskTop, SampleMaskNeighbourhood(sampler, viewport.x, viewport.y));
+            maskFlip = Math.Max(maskFlip, SampleMaskNeighbourhood(sampler, viewport.x, 1f - viewport.y));
         }
 
         private static int SampleMaskNeighbourhood(Func<Vector2, int> sampler, float u, float v)
