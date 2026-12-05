@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using NuclearOption.Effects;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -70,6 +71,75 @@ namespace NOVISR.Targets
         internal bool IsRegisteredRenderer(Renderer renderer)
         {
             return renderer != null && (_staticRegistered.Contains(renderer) || _unitRegistered.Contains(renderer));
+        }
+
+        /// <summary>
+        /// Debug-only: report renderers Unity currently draws that never made it
+        /// into the VISR target registry. Such renderers cannot be covered by the
+        /// mask no matter how the batcher culls; this separates registration gaps
+        /// from culling bugs.
+        /// </summary>
+        internal void LogVisibleUnregistered()
+        {
+            try
+            {
+                Renderer[] renderers = UnityEngine.Object.FindObjectsOfType<Renderer>(true);
+                int world = 0;
+                int unitOwned = 0;
+                int ignored = 0;
+                int[] layers = new int[32];
+                string[] examples = new string[8];
+                int exampleCount = 0;
+
+                for (int i = 0; i < renderers.Length; i++)
+                {
+                    Renderer renderer = renderers[i];
+                    if (renderer == null ||
+                        !(renderer is MeshRenderer) && !(renderer is SkinnedMeshRenderer))
+                        continue;
+
+                    if (!renderer.enabled || !renderer.gameObject.activeInHierarchy || !renderer.isVisible)
+                        continue;
+
+                    if (IsRegisteredRenderer(renderer))
+                        continue;
+
+                    if (IsIgnoredSceneTransform(renderer.transform))
+                    {
+                        ignored++;
+                        continue;
+                    }
+
+                    int layer = renderer.gameObject.layer;
+                    layers[layer & 31]++;
+
+                    Unit owner = renderer.GetComponentInParent<Unit>();
+                    if (owner != null)
+                        unitOwned++;
+                    else
+                        world++;
+
+                    if (exampleCount < examples.Length)
+                    {
+                        string layerName = LayerMask.LayerToName(layer);
+                        examples[exampleCount++] = string.Format(
+                            "{0}[{1}] parent='{2}' unit='{3}'",
+                            renderer.gameObject.name,
+                            string.IsNullOrEmpty(layerName) ? layer.ToString() : layerName,
+                            renderer.transform.parent != null ? renderer.transform.parent.name : "-",
+                            owner != null ? owner.name : "-");
+                    }
+                }
+
+                Log.Always(string.Format(
+                    "VISR mask debug: Unity-visible but UNREGISTERED renderers: world={0}, unit-owned={1}, ignored={2}; layers: {3}; examples: {4}.",
+                    world, unitOwned, ignored, FormatLayerSkips(layers),
+                    exampleCount > 0 ? string.Join(" | ", examples) : "none"));
+            }
+            catch (Exception e)
+            {
+                Log.Warn("VISR visible-unregistered scan failed: " + e.Message);
+            }
         }
 
         internal Vector2 MapSize { get; private set; }
@@ -213,6 +283,8 @@ namespace NOVISR.Targets
             int skippedUnits = 0;
             int skippedUnsupported = 0;
             int airbaseProps = 0;
+            int ignoredScene = 0;
+            int[] layerSkips = new int[32];
 
             for (int i = 0; i < _staticCandidates.Count; i++)
             {
@@ -228,6 +300,7 @@ namespace NOVISR.Targets
 
                 if (IsIgnoredSceneTransform(renderer.transform))
                 {
+                    ignoredScene++;
                     skippedLayers++;
                     continue;
                 }
@@ -252,6 +325,7 @@ namespace NOVISR.Targets
                     int layer = renderer.gameObject.layer;
                     if (!IsStaticLayer(layer))
                     {
+                        layerSkips[layer & 31]++;
                         skippedLayers++;
                         continue;
                     }
@@ -311,9 +385,10 @@ namespace NOVISR.Targets
             _lodGroupCache.Clear();
 
             Log.Always(string.Format(
-                "Static scan '{0}': {1} terrain, {2} props ({3} airbase); skipped {4} water, {5} small, {6} no-collider, {7} layer, {8} unit-owned, {9} unsupported. seaY={10:F1}.",
+                "Static scan '{0}': {1} terrain, {2} props ({3} airbase); skipped {4} water, {5} small, {6} no-collider, {7} layer ({8} ignored-scene), {9} unit-owned, {10} unsupported. layer-skips: {11}. seaY={12:F1}.",
                 MapName, _terrainCount, _staticCount, airbaseProps, skippedWater, skippedSmall, skippedNoCollider,
-                skippedLayers, skippedUnits, skippedUnsupported, Datum.LocalSeaY));
+                skippedLayers, ignoredScene, skippedUnits, skippedUnsupported,
+                FormatLayerSkips(layerSkips), Datum.LocalSeaY));
         }
 
         private void CollectSceneStaticRenderers(MapSettings map)
@@ -418,6 +493,26 @@ namespace NOVISR.Targets
                    layer == PhysicsLayers.Default ||
                    layer == PhysicsLayers.IgnoreCollisions ||
                    layer == PhysicsLayers.IgnoreRaycast;
+        }
+
+        private static string FormatLayerSkips(int[] counts)
+        {
+            StringBuilder builder = new StringBuilder();
+            for (int i = 0; i < counts.Length; i++)
+            {
+                if (counts[i] <= 0)
+                    continue;
+
+                if (builder.Length > 0)
+                    builder.Append(", ");
+
+                string name = LayerMask.LayerToName(i);
+                builder.Append(string.IsNullOrEmpty(name) ? "Layer" + i : name);
+                builder.Append('=');
+                builder.Append(counts[i]);
+            }
+
+            return builder.Length > 0 ? builder.ToString() : "none";
         }
 
         private static bool HasStructureCollider(MeshRenderer renderer)

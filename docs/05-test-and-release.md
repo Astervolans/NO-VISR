@@ -21,7 +21,7 @@ Copy-Item dist\NOVISR.dll, dist\novisr.shaders $dst -Force
 启动游戏后检查 `BepInEx/LogOutput.log`：
 
 ```text
-[Info   :   BepInEx] Loading [NO-VISR 0.2.3]
+[Info   :   BepInEx] Loading [NO-VISR 0.2.4]
 [Info   :NO-VISR] VISR shaders loaded from ...\novisr.shaders.
 [Info   :NO-VISR] VISR renderer ready.
 [Info   :NO-VISR] Static scan '...': N terrain, M props; ...
@@ -84,6 +84,8 @@ testshots/2026-12-03/
 - [ ] MaskDebug 开关实时生效；关闭后恢复正常轮廓/填充。
 - [ ] MASK DEBUG 的 `Unity-visible rescued` 在正常场景接近 0；若持续非 0，
       说明自建视锥/LOD 判断与 Unity 实际绘制不一致，需要继续收敛。
+- [ ] MaskDebug 日志中的 `Unity-visible but UNREGISTERED` 应为 0；
+      若示例对象正是缺失 mask 的建筑/单位，说明它们没有进入目标集（层/材质/扫描问题）。
 
 ### 交互
 

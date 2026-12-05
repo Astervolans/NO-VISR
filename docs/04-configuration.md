@@ -85,7 +85,9 @@
   `Unity-visible rescued` 表示本帧被自建视锥/LOD 判断误剔除、但 Unity 实际绘制而被兜底挽回的 renderer 数量；
   正常应接近 0；若持续非 0，说明自建可见性判断仍偏严。
 - 噪点与中心角度限制在调试视图中不生效，便于看完整 mask。
-- 用半透明覆盖而不是整屏替换，场景仍可辨认；颜色为近似色，精确值见 shader 的 `DebugColorOf()`。
+- 每 120 帧输出 `VISR mask debug` 日志（可见数、救回数、frustum/LOD 原因）；
+- 每 300 帧扫描一次“Unity 可见但未注册”的 renderer，输出 world/unit-owned/ignored、
+  layer 直方图与示例对象名。若这些示例就是缺 mask 的对象，问题在注册侧而不是剔除。
 - 颜色对应：
 
   | 颜色 | 含义 |

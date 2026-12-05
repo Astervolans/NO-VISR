@@ -106,12 +106,16 @@ namespace NOVISR.Rendering
         private int _visibleCount;
         private int _partCount;
         private int _unityRescuedCount;
+        private int _unityRescuedFrustum;
+        private int _unityRescuedLod;
 
         internal int VisibleCount => _visibleCount;
         internal int ActiveBatchCount => _activeBatches.Count;
         internal int SkinnedCount => _directDraws.Count;
         internal int DrawnPartCount => _partCount;
         internal int UnityRescuedCount => _unityRescuedCount;
+        internal int UnityRescuedFrustum => _unityRescuedFrustum;
+        internal int UnityRescuedLod => _unityRescuedLod;
 
         internal void Reset()
         {
@@ -146,6 +150,9 @@ namespace NOVISR.Rendering
             _directDraws.Clear();
             _visibleCount = 0;
             _partCount = 0;
+            _unityRescuedCount = 0;
+            _unityRescuedFrustum = 0;
+            _unityRescuedLod = 0;
             _frameId++;
 
             _registry = registry;
@@ -309,6 +316,7 @@ namespace NOVISR.Rendering
                 if (!unityVisible)
                     return false;
                 rescued = true;
+                _unityRescuedFrustum++;
             }
 
             // Distance/angular culling stays authoritative even for Unity-visible
@@ -338,6 +346,7 @@ namespace NOVISR.Rendering
                 if (!unityVisible)
                     return false;
                 rescued = true;
+                _unityRescuedLod++;
             }
 
             if (rescued)

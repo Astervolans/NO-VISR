@@ -326,8 +326,14 @@ namespace NOVISR.Rendering
                 if (_config.MaskDebug.Value && Time.frameCount % 120 == 0)
                 {
                     Log.Always(string.Format(
-                        "VISR mask debug: visible={0}, unityRescued={1} (renderers Unity draws that our culling would have hidden).",
-                        _batcher.VisibleCount, _batcher.UnityRescuedCount));
+                        "VISR mask debug: visible={0}, unityRescued={1} (frustum={2}, lod={3}); renderers Unity draws that our culling would have hidden.",
+                        _batcher.VisibleCount, _batcher.UnityRescuedCount,
+                        _batcher.UnityRescuedFrustum, _batcher.UnityRescuedLod));
+                }
+
+                if (_config.MaskDebug.Value && Time.frameCount % 300 == 0)
+                {
+                    _registry.LogVisibleUnregistered();
                 }
             }
             catch (Exception e)

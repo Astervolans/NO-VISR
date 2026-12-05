@@ -3,6 +3,28 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.4 — 2026-12-05
+
+修正可见性诊断计数，并增加注册侧诊断。
+
+### 说明
+
+- 0.2.3 的 `unityRescued` 是累计值（没有在每帧 `Build` 开头清零），
+  日志中的 2003 不是单帧数量。0.2.4 起每帧清零。
+- 新增每帧救回原因：`frustum` / `lod`。
+- HUD 与 mask debug 日志输出 `Unity-visible rescued: N (frustum X, lod Y)`。
+- 静态扫描日志增加 `layer-skips` 直方图（哪些 layer 被跳过）。
+- `MaskDebug` 下每 300 帧扫描一次“Unity 可见但未注册”的 renderer，
+  输出 world/unit-owned/ignored 计数、layer 直方图与示例对象名。
+  这可以直接区分：
+  - 被可见性判断误剔除（`unityRescued > 0`）；
+  - 根本没进 mask 目标集（`Unity-visible but UNREGISTERED > 0`）。
+
+### 验证
+
+- `dotnet build`：0 警告 0 错误。
+- 未部署、未启动游戏。
+
 ## 0.2.3 — 2026-12-05
 
 修复相机移动/旋转时部分建筑、单位从 mask 中消失。
