@@ -79,6 +79,7 @@
 | `MaskDebug` | `false` | 用半透明彩色覆盖显示 VISR mask 的类别；需要 VISR 激活 |
 | `MaskAll` | `false` | 诊断：忽略视锥和 LOD 剔除，把所有已注册目标画进 mask；需 MaskDebug |
 | `MaskNoDepth` | `false` | 诊断：mask 前清空 VISR 深度，绕过深度测试；需 MaskDebug |
+| `ExportUnitsKey` | `F8` | 手动导出完整单位列表（按距离从近到远）；MASK DEBUG 面板也有按钮 |
 
 诊断流程：
 
@@ -104,9 +105,18 @@
   - `solid-unregistered`：有 solid 材质但没进 registry，真正的注册漏洞（附示例）；
   - `transparent` / `no-materials` / `shadow-only`：预期不注册的情况。
   若这些示例就是缺 mask 的对象，问题在注册侧而不是剔除。
-- `VISR mask units skipped`：按距离保留**最近 3 个 4 km 内**被剔除的单位条目，
-  给出 `单位/渲染器 d=…m lod=等级->首选 en=… vis=… 原因`。原因包括
-  `force` / `layer` / `inactive` / `disabled` / `lod-culled` / `lod-nogroup`。
+- `VISR mask units skipped` 不再每帧输出。改用 **手动单位导出**：
+  - 按 `ExportUnitsKey`（默认 `F8`），或点 MASK DEBUG 面板上的
+    `Export unit list (near->far)`；
+  - 文件写到插件目录：`unit-dump-yyyyMMdd-HHmmss.txt`；
+  - 覆盖 `UnitRegistry.allUnits`、额外建筑/景物/容器以及 registry 内部组，
+    **按相机距离从近到远**排序；
+  - 每行含：类型、名称、类别、`disabled`、`activeInHierarchy`、注册校验、
+    entries/parts/激活/enabled/视锥内计数、LOD 组/等级/注册等级/enabled 等级、
+    solid 未注册 renderer 数；
+  - 对有缺口的单位追加 `partLookup`/weapon 数量、`maxRadius`，以及最多 24 个
+    未注册 renderer 名称（`SOLID(unregistered)` / `transparent` / `inactive` /
+    `disabled` / `lod`）。
 - 颜色对应：
 
   | 颜色 | 含义 |

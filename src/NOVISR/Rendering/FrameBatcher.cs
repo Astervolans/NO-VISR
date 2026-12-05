@@ -118,14 +118,6 @@ namespace NOVISR.Rendering
         private int _drawnLodEntries;
         private readonly int[] _visibleByCategory = new int[(int)VisrCategory.Count];
 
-        // Debug-only: why unit entries were not drawn (kept to a few examples).
-        private bool _debugEntries;
-        private Vector3 _cameraPosition;
-        private string _skipReason = string.Empty;
-        private readonly string[] _unitSkipExamples = new string[3];
-        private readonly float[] _unitSkipDistances = new float[3];
-        private int _unitSkipExampleCount;
-
         internal int VisibleCount => _visibleCount;
         internal int ActiveBatchCount => _activeBatches.Count;
         internal int SkinnedCount => _directDraws.Count;
@@ -142,7 +134,6 @@ namespace NOVISR.Rendering
         internal int LodPartialGroups => _lodPartialGroups;
         internal int UnboundLodEntries => _unboundLodEntries;
         internal int DrawnLodEntries => _drawnLodEntries;
-        internal int UnitSkipExampleCount => _unitSkipExampleCount;
 
         internal void Reset()
         {
@@ -155,7 +146,7 @@ namespace NOVISR.Rendering
             _partCount = 0;
         }
 
-        internal void Build(TargetRegistry registry, Camera camera, Unit cockpitUnit, bool ignoreUnityVisibility, bool debugEntries = false)
+        internal void Build(TargetRegistry registry, Camera camera, Unit cockpitUnit, bool ignoreUnityVisibility)
         {
             for (int i = 0; i < _activeBatches.Count; i++)
             {
@@ -195,10 +186,6 @@ namespace NOVISR.Rendering
             _cullingMask = camera.cullingMask;
             _cockpitUnit = cockpitUnit;
             _ignoreUnityVisibility = ignoreUnityVisibility;
-            _debugEntries = debugEntries;
-            _cameraPosition = camera.transform.position;
-            _unitSkipExampleCount = 0;
-            _skipReason = string.Empty;
 
             GeometryUtility.CalculateFrustumPlanes(camera, _frustumPlanes);
 
@@ -341,15 +328,7 @@ namespace NOVISR.Rendering
 
                 _entryCount++;
                 if (!IsVisible(entry))
-                {
-                    if (_debugEntries && entry.Category.IsUnit() && entry.OwnerUnit != null &&
-                        IsInterestingUnitSkip(_skipReason))
-                    {
-                        RecordUnitSkip(entry);
-                    }
-
                     continue;
-                }
 
                 _visibleCount++;
                 if ((uint)entry.Category < (uint)_visibleByCategory.Length)
@@ -465,72 +444,9 @@ namespace NOVISR.Rendering
             return true;
         }
 
-        private bool Skip(string reason)
+        private static bool Skip(string reason)
         {
-            _skipReason = reason;
             return false;
-        }
-
-        private void RecordUnitSkip(TargetEntry entry)
-        {
-            if (entry.Transform == null)
-                return;
-
-            float distance = (entry.Transform.position - _cameraPosition).magnitude;
-            if (distance > 4000f)
-                return;
-
-            int insert = _unitSkipExampleCount;
-            for (int i = 0; i < _unitSkipExampleCount; i++)
-            {
-                if (distance < _unitSkipDistances[i])
-                {
-                    insert = i;
-                    break;
-                }
-            }
-
-            if (insert >= _unitSkipExamples.Length)
-                return;
-
-            int last = Math.Min(_unitSkipExampleCount, _unitSkipExamples.Length - 1);
-            for (int i = last; i > insert; i--)
-            {
-                _unitSkipExamples[i] = _unitSkipExamples[i - 1];
-                _unitSkipDistances[i] = _unitSkipDistances[i - 1];
-            }
-
-            _unitSkipExamples[insert] = DescribeUnitSkip(entry, distance);
-            _unitSkipDistances[insert] = distance;
-            if (_unitSkipExampleCount < _unitSkipExamples.Length)
-                _unitSkipExampleCount++;
-        }
-
-        private string DescribeUnitSkip(TargetEntry entry, float distance)
-        {
-            Renderer renderer = entry.Renderer;
-            int level = entry.Lod.Info != null ? LowestSetBit(entry.Lod.LodMask) : -1;
-            int preferred = -1;
-            if (entry.Lod.Info != null)
-                _preferredLods.TryGetValue(entry.Lod.Info, out preferred);
-
-            return string.Format(
-                "{0}/{1} d={2:F0}m lod={3}->{4} en={5} vis={6} {7}",
-                entry.OwnerUnit != null ? entry.OwnerUnit.name : "?",
-                renderer != null ? renderer.name : "?",
-                distance,
-                level,
-                preferred,
-                renderer != null && renderer.enabled ? 1 : 0,
-                renderer != null && renderer.isVisible ? 1 : 0,
-                _skipReason);
-        }
-
-        private static bool IsInterestingUnitSkip(string reason)
-        {
-            return reason != "frustum" &&
-                   reason != "lod-otherlevel" &&
-                   reason != "cockpit";
         }
 
         private static bool HasVisibleLevel(LodGroupInfo info)
@@ -747,22 +663,6 @@ namespace NOVISR.Rendering
                 if (builder.Length > 0)
                     builder.Append(" | ");
                 builder.Append(_lodPartialExamples[i]);
-            }
-
-            return builder.ToString();
-        }
-
-        internal string FormatUnitSkipExamples()
-        {
-            if (_unitSkipExampleCount == 0)
-                return "none";
-
-            StringBuilder builder = new StringBuilder();
-            for (int i = 0; i < _unitSkipExampleCount; i++)
-            {
-                if (builder.Length > 0)
-                    builder.Append(" | ");
-                builder.Append(_unitSkipExamples[i]);
             }
 
             return builder.ToString();

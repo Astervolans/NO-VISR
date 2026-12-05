@@ -234,9 +234,346 @@ namespace NOVISR.Targets
             }
         }
 
+        /// <summary>
+        /// Manual diagnostic dump: every unit the registry knows about (plus every
+        /// unit outside the registry), sorted by distance from the camera. For each
+        /// unit it reports registry membership, LOD levels, entry/part counts and
+        /// any renderer with solid materials that never made it into the registry.
+        /// </summary>
+        internal string BuildUnitDump(Camera camera)
+        {
+            Vector3 cameraPosition = camera != null ? camera.transform.position : Vector3.zero;
+            Plane[] planes = camera != null ? GeometryUtility.CalculateFrustumPlanes(camera) : null;
+
+            List<Unit> units = new List<Unit>(_unitGroups.Count + _extraUnits.Count + 64);
+            HashSet<Unit> seen = new HashSet<Unit>();
+
+            try
+            {
+                List<Unit> all = UnitRegistry.allUnits;
+                if (all != null)
+                {
+                    for (int i = 0; i < all.Count; i++)
+                    {
+                        Unit unit = all[i];
+                        if (unit != null && seen.Add(unit))
+                            units.Add(unit);
+                    }
+                }
+            }
+            catch
+            {
+                // UnitRegistry not ready.
+            }
+
+            for (int i = 0; i < _extraUnits.Count; i++)
+            {
+                Unit unit = _extraUnits[i];
+                if (unit != null && seen.Add(unit))
+                    units.Add(unit);
+            }
+
+            foreach (KeyValuePair<Unit, UnitGroup> pair in _unitGroups)
+            {
+                Unit unit = pair.Key;
+                if (unit != null && seen.Add(unit))
+                    units.Add(unit);
+            }
+
+            List<UnitDumpEntry> rows = new List<UnitDumpEntry>(units.Count);
+            for (int i = 0; i < units.Count; i++)
+            {
+                Unit unit = units[i];
+                try
+                {
+                    rows.Add(BuildUnitDumpEntry(unit, cameraPosition, planes));
+                }
+                catch (Exception e)
+                {
+                    rows.Add(new UnitDumpEntry
+                    {
+                        Distance = 0f,
+                        Line = "ERROR unit='" + (unit != null ? unit.name : "?") + "' " + e.GetType().Name + ": " + e.Message,
+                        Details = null,
+                        Registered = false,
+                        HasGap = true,
+                    });
+                }
+            }
+            rows.Sort((a, b) => a.Distance.CompareTo(b.Distance));
+
+            StringBuilder builder = new StringBuilder(128 * 1024);
+            builder.AppendLine("NO-VISR unit dump " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            builder.AppendLine(string.Format(
+                "camera pos=({0:F1}, {1:F1}, {2:F1}) fov={3:F1} far={4:F0}; units={5}",
+                cameraPosition.x, cameraPosition.y, cameraPosition.z,
+                camera != null ? camera.fieldOfView : 0f,
+                camera != null ? camera.farClipPlane : 0f,
+                rows.Count));
+            builder.AppendLine("columns: d=distance(m) type 'name' cat=category dis=disabled act=activeInHierarchy valid=registry-valid reg=registered entries=entries parts=solid submeshes act=active entries en=enabled entries frustum=in-frustum entries lod=groups/levels/registered levels/enabled levels unreg=solid unregistered renderers");
+            builder.AppendLine();
+
+            int registeredCount = 0;
+            int gapCount = 0;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (rows[i].Registered)
+                    registeredCount++;
+                if (rows[i].HasGap)
+                    gapCount++;
+                builder.AppendLine(rows[i].Line);
+                if (!string.IsNullOrEmpty(rows[i].Details))
+                    builder.AppendLine(rows[i].Details);
+            }
+
+            builder.AppendLine();
+            builder.AppendLine(string.Format(
+                "summary: {0} units, {1} registered, {2} with gaps (no entries, invalid category, or solid unregistered renderers).",
+                rows.Count, registeredCount, gapCount));
+            return builder.ToString();
+        }
+
+        private struct UnitDumpEntry
+        {
+            internal float Distance;
+            internal string Line;
+            internal string Details;
+            internal bool Registered;
+            internal bool HasGap;
+        }
+
+        private UnitDumpEntry BuildUnitDumpEntry(Unit unit, Vector3 cameraPosition, Plane[] planes)
+        {
+            float distance = unit.transform != null
+                ? (unit.transform.position - cameraPosition).magnitude
+                : 0f;
+
+            bool valid = IsValidUnit(unit);
+            bool hasCategory = TryResolveCategory(unit, out VisrCategory category);
+            _unitGroups.TryGetValue(unit, out UnitGroup group);
+            TargetEntry[] entries = group != null ? group.Entries : Array.Empty<TargetEntry>();
+
+            HashSet<Renderer> registeredRenderers = new HashSet<Renderer>();
+            Dictionary<LodGroupInfo, uint> registeredByGroup = new Dictionary<LodGroupInfo, uint>();
+            Dictionary<LodGroupInfo, uint> enabledByGroup = new Dictionary<LodGroupInfo, uint>();
+            Dictionary<LodGroupInfo, int> levelsByGroup = new Dictionary<LodGroupInfo, int>();
+
+            int parts = 0;
+            int activeEntries = 0;
+            int enabledEntries = 0;
+            int frustumEntries = 0;
+
+            for (int i = 0; i < entries.Length; i++)
+            {
+                TargetEntry entry = entries[i];
+                if (entry == null)
+                    continue;
+
+                if (entry.Renderer != null)
+                    registeredRenderers.Add(entry.Renderer);
+
+                parts += entry.Parts != null ? entry.Parts.Length : 0;
+
+                Renderer renderer = entry.Renderer;
+                bool active = renderer != null && renderer.gameObject.activeInHierarchy;
+                bool enabled = active && renderer.enabled;
+                if (active)
+                    activeEntries++;
+                if (enabled)
+                    enabledEntries++;
+
+                if (planes == null || EntryInFrustum(entry, planes))
+                    frustumEntries++;
+
+                if (entry.Lod.Info == null || entry.Lod.LodMask == 0u)
+                    continue;
+
+                registeredByGroup.TryGetValue(entry.Lod.Info, out uint registeredLevels);
+                registeredByGroup[entry.Lod.Info] = registeredLevels | entry.Lod.LodMask;
+
+                if (enabled)
+                {
+                    enabledByGroup.TryGetValue(entry.Lod.Info, out uint enabledLevels);
+                    enabledByGroup[entry.Lod.Info] = enabledLevels | entry.Lod.LodMask;
+                }
+
+                if (!levelsByGroup.ContainsKey(entry.Lod.Info))
+                    levelsByGroup[entry.Lod.Info] = CountLevels(entry.Lod.Info.LodRenderers);
+            }
+
+            int levelTotal = 0;
+            int registeredLevelCount = 0;
+            int enabledLevelCount = 0;
+            foreach (KeyValuePair<LodGroupInfo, int> pair in levelsByGroup)
+            {
+                levelTotal += pair.Value;
+                if (registeredByGroup.TryGetValue(pair.Key, out uint registeredLevels))
+                    registeredLevelCount += CountBits(registeredLevels);
+                if (enabledByGroup.TryGetValue(pair.Key, out uint enabledLevels))
+                    enabledLevelCount += CountBits(enabledLevels);
+            }
+
+            int unregisteredSolid = 0;
+            List<string> details = null;
+            try
+            {
+                Renderer[] renderers = unit.GetComponentsInChildren<Renderer>(true);
+                for (int i = 0; i < renderers.Length; i++)
+                {
+                    Renderer renderer = renderers[i];
+                    if (renderer == null)
+                        continue;
+                    if (!(renderer is MeshRenderer) && !(renderer is SkinnedMeshRenderer))
+                        continue;
+
+                    if (registeredRenderers.Contains(renderer) || IsRegisteredRenderer(renderer))
+                        continue;
+
+                    Material[] materials = renderer.sharedMaterials;
+                    bool solid = false;
+                    int materialCount = materials != null ? materials.Length : 0;
+                    for (int m = 0; m < materialCount; m++)
+                    {
+                        if (_classifier.IsSolid(materials[m]))
+                        {
+                            solid = true;
+                            break;
+                        }
+                    }
+
+                    if (solid)
+                        unregisteredSolid++;
+
+                    if (details == null)
+                        details = new List<string>(8);
+                    if (details.Count < 24)
+                    {
+                        string layerName = LayerMask.LayerToName(renderer.gameObject.layer);
+                        details.Add(string.Format(
+                            "    - {0}[{1}]{2}{3}{4}{5}",
+                            renderer.gameObject.name,
+                            string.IsNullOrEmpty(layerName) ? renderer.gameObject.layer.ToString() : layerName,
+                            solid ? " SOLID(unregistered)" : " transparent",
+                            renderer.gameObject.activeInHierarchy ? string.Empty : " inactive",
+                            renderer.enabled ? string.Empty : " disabled",
+                            renderer.GetComponentInParent<LODGroup>() != null ? " lod" : string.Empty));
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                details = details ?? new List<string>(1);
+                details.Add("    (renderer scan failed: " + e.Message + ")");
+            }
+
+            string name = (unit.name ?? string.Empty).Replace('\n', ' ').Replace('\r', ' ');
+            string line = string.Format(
+                "d={0,9:F1}m {1,-16} '{2}' cat={3} dis={4} act={5} valid={6} reg={7} entries={8} parts={9} act={10}/{8} en={11}/{8} frustum={12}/{8} lod={13}g/{14}lv/reg:{15}/en:{16} unreg={17}",
+                distance,
+                unit.GetType().Name,
+                name,
+                hasCategory ? category.ToString() : "None",
+                unit.disabled ? 1 : 0,
+                unit.gameObject.activeInHierarchy ? 1 : 0,
+                valid ? 1 : 0,
+                group != null ? 1 : 0,
+                entries.Length,
+                parts,
+                activeEntries,
+                enabledEntries,
+                frustumEntries,
+                levelsByGroup.Count,
+                levelTotal,
+                registeredLevelCount,
+                enabledLevelCount,
+                unregisteredSolid);
+
+            bool hasGap = group == null || entries.Length == 0 || !valid || !hasCategory || unregisteredSolid > 0;
+
+            string detailText = null;
+            if (hasGap)
+            {
+                StringBuilder detailBuilder = new StringBuilder(256);
+                detailBuilder.Append("    parts=").Append(unit.partLookup != null ? unit.partLookup.Count : 0);
+                detailBuilder.Append(" weapons=").Append(unit.weaponStations != null ? unit.weaponStations.Count : 0);
+                detailBuilder.Append(" maxRadius=").Append(unit.maxRadius.ToString("F1"));
+                if (details != null)
+                {
+                    for (int i = 0; i < details.Count; i++)
+                    {
+                        detailBuilder.AppendLine();
+                        detailBuilder.Append(details[i]);
+                    }
+                }
+
+                detailText = detailBuilder.ToString();
+            }
+
+            return new UnitDumpEntry
+            {
+                Distance = distance,
+                Line = line,
+                Details = detailText,
+                Registered = group != null && entries.Length > 0,
+                HasGap = hasGap,
+            };
+        }
+
+        private static bool EntryInFrustum(TargetEntry entry, Plane[] planes)
+        {
+            if (entry.Transform != null && entry.BoundingRadius > 0.0001f)
+            {
+                Vector3 center = entry.Transform.TransformPoint(entry.LocalCenter);
+                float radius = entry.BoundingRadius;
+                for (int i = 0; i < planes.Length; i++)
+                {
+                    if (planes[i].GetDistanceToPoint(center) < -radius)
+                        return false;
+                }
+
+                return true;
+            }
+
+            Renderer renderer = entry.Renderer;
+            if (renderer == null)
+                return false;
+
+            Bounds bounds = renderer.bounds;
+            if (bounds.extents.sqrMagnitude <= 0.0001f)
+                return true;
+
+            return GeometryUtility.TestPlanesAABB(planes, bounds);
+        }
+
+        private static int CountBits(uint value)
+        {
+            int count = 0;
+            while (value != 0u)
+            {
+                value &= value - 1u;
+                count++;
+            }
+
+            return count;
+        }
+
+        private static int CountLevels(Renderer[][] levels)
+        {
+            if (levels == null)
+                return 0;
+
+            int count = 0;
+            for (int i = 0; i < levels.Length; i++)
+            {
+                if (levels[i] != null && levels[i].Length > 0)
+                    count++;
+            }
+
+            return count;
+        }
+
         internal Vector2 MapSize { get; private set; }
-        internal string MapName { get; private set; } = "<none>";
-        internal Vector3 ScanOrigin { get; private set; }
+        internal string MapName { get; private set; } = "<none>";        internal Vector3 ScanOrigin { get; private set; }
         internal int TerrainCount => _terrainCount;
         internal int StaticCount => _staticCount;
         internal int UnitCount => _units.Count;

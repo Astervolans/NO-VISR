@@ -3,6 +3,32 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.10 — 2026-12-06
+
+把不可靠的每帧 `units skipped` 日志改成**手动一次性导出全部单位**。
+
+### 改动
+
+- 新增 `99. Debug/ExportUnitsKey`（默认 `F8`）与 MASK DEBUG 面板上的
+  `Export unit list (near->far)` 按钮；
+- 导出文件写到插件目录：`unit-dump-yyyyMMdd-HHmmss.txt`；
+- 内容按相机距离从近到远排序，覆盖 `UnitRegistry.allUnits`、额外建筑/景物/容器
+  以及 registry 内部组；每个单位输出：
+  - 类型、名称、类别、`disabled`、`activeInHierarchy`、是否通过注册校验；
+  - 已注册 entry / solid submesh / 激活 / enabled / 视锥内计数；
+  - LOD 组数、等级总数、已注册等级数、enabled 等级数；
+  - 有 solid 材质但未注册的 renderer 数量；
+- 对有缺口的单位（无 entry、类别未知、有 solid 未注册 renderer）追加：
+  `partLookup`/weapon 数量、`maxRadius`，以及最多 24 个未注册 renderer 名称，
+  标记 `SOLID(unregistered)` / `transparent` / `inactive` / `disabled` / `lod`；
+- 删除每 120 帧的 `VISR mask units skipped` 日志（原实现只取列表前 3 条，
+  常被几十公里外的 inactive 单位占满）。
+
+### 验证
+
+- `dotnet build`：0 警告 0 错误。
+- 未部署、未启动游戏。
+
 ## 0.2.9 — 2026-12-06
 
 进一步消除“单位随距离/视角缺 mask”，并把注册缺口和透明剔除分开。

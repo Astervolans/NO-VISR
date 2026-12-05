@@ -72,13 +72,14 @@ namespace NOVISR.UI
             }
 
             KeyboardShortcut shortcut = config.ToggleKey.Value;
-            if (!shortcut.IsDown())
+            if (shortcut.IsDown() && IsInputAvailable())
+            {
+                state.Toggle();
                 return;
+            }
 
-            if (!IsInputAvailable())
-                return;
-
-            state.Toggle();
+            if (config.ExportUnitsKey.Value.IsDown() && IsInputAvailable())
+                VisrUnitDump.Export();
         }
 
         private static bool IsInMission()
@@ -139,6 +140,10 @@ namespace NOVISR.UI
                 GUI.Label(new Rect(16f, y, 320f, 22f),
                     config.MaskAll.Value ? "MASK DEBUG [ALL]" : "MASK DEBUG", _debugTitleStyle);
                 y += 24f;
+
+                if (GUI.Button(new Rect(16f, y, 210f, 22f), "Export unit list (near->far)"))
+                    VisrUnitDump.Export();
+                y += 26f;
 
                 DrawMaskLegend(new Rect(16f, y, 190f, DebugLabels.Length * 16f + 12f));
             }

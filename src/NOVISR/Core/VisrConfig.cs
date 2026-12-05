@@ -57,6 +57,7 @@ namespace NOVISR.Core
         internal readonly ConfigEntry<bool> MaskDebug;
         internal readonly ConfigEntry<bool> MaskAll;
         internal readonly ConfigEntry<bool> MaskNoDepth;
+        internal readonly ConfigEntry<KeyboardShortcut> ExportUnitsKey;
 
         internal VisrConfig(ConfigFile file)
         {
@@ -113,6 +114,8 @@ namespace NOVISR.Core
                 "Diagnostic: draw every registered target into the mask, ignoring the camera frustum and LOD selection. Requires MaskDebug. If an object appears only with this on, it is registered but outside the tested view volume.");
             MaskNoDepth = file.Bind("99. Debug", "MaskNoDepth", false,
                 "Diagnostic: clear the VISR depth buffer before the mask pass so depth testing cannot hide mask geometry. Requires MaskDebug.");
+            ExportUnitsKey = file.Bind("99. Debug", "ExportUnitsKey", new KeyboardShortcut(KeyCode.F8),
+                "Write a complete unit dump (nearest first) to the plugin folder. Also available as a button in the mask-debug overlay.");
         }
     }
 }

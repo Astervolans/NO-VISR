@@ -299,8 +299,7 @@ namespace NOVISR.Rendering
 
                 _palette.Refresh(_config);
                 _batcher.Build(_registry, camera, GetCockpitHiddenUnit(),
-                    _config.MaskDebug.Value && _config.MaskAll.Value,
-                    _config.MaskDebug.Value);
+                    _config.MaskDebug.Value && _config.MaskAll.Value);
                 _maskYFlipped = renderingData.cameraData.IsCameraProjectionMatrixFlipped();
 
                 CommandBuffer cmd = CommandBufferPool.Get("NOVISR Mask");
@@ -338,11 +337,6 @@ namespace NOVISR.Rendering
                         _batcher.DrawnLodEntries, _batcher.SkippedDisabled, _batcher.SkippedInactive,
                         _batcher.SkippedLayer, _batcher.SkippedCockpit, _batcher.SkippedOtherLod,
                         _batcher.SkippedFrustum));
-
-                    if (_batcher.UnitSkipExampleCount > 0)
-                    {
-                        Log.Always("VISR mask units skipped: " + _batcher.FormatUnitSkipExamples() + ".");
-                    }
                 }
 
                 if (_config.MaskDebug.Value && Time.frameCount % 300 == 0)
