@@ -3,6 +3,14 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.42 — 2026-12-07
+
+### Changed
+- **Default toggle hotkey changed from `V` to `K`**:
+  - Updated [VisrKeybind](src/NOVISR/Core/VisrKeybind.cs) default keyboard binding and fallback key to `KeyCode.K`, with a one-time migration (`NOVISR_RewiredDefaultSeeded_v2`) that updates previous automatic `V` bindings to `K` while preserving any custom non-`V` user bindings.
+- **Documentation & screenshots**:
+  - Set English [README.md](README.md) as the default README, moved the Simplified Chinese documentation to [README.zh-CN.md](README.zh-CN.md) with bidirectional language links, embedded all 6 effect showcase screenshots under `docs/assets/screenshots/`, and added development acknowledgements for Deepseek V4.1 Flash and Gemini 4 Hydrogen.
+
 ## 0.2.41 — 2026-12-07
 
 ### Fixed
