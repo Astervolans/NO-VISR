@@ -21,7 +21,7 @@ Copy-Item dist\NOVISR.dll, dist\novisr.shaders $dst -Force
 启动游戏后检查 `BepInEx/LogOutput.log`：
 
 ```text
-[Info   :   BepInEx] Loading [NO-VISR 0.1.1]
+[Info   :   BepInEx] Loading [NO-VISR 0.2.23]
 [Info   :NO-VISR] VISR shaders loaded from ...\novisr.shaders.
 [Info   :NO-VISR] VISR renderer ready.
 [Info   :NO-VISR] Static scan '...': N terrain, M props; ...
@@ -38,6 +38,7 @@ Copy-Item dist\NOVISR.dll, dist\novisr.shaders $dst -Force
 | 3 | 机库/座舱 | 座舱视角 + 机库外 | 透明玻璃/座舱不被染色；帧率 |
 | 4 | 透明特效/黑物体 | 烟雾、火焰、灯光贴图附近 | 轮廓不被遮挡；透明物不填充；无黑洞 |
 | 5 | 飞机/地面单位特写 | 10–50 m 近距，俯视 + 仰视 | 上下左右完整轮廓；单位填充 |
+| 6 | 距离扫描 | 同一单位/建筑从 50 m 连续拉到 2 km 再拉回，并左右转动镜头 | mask 覆盖连续，不随 LOD 切换或视角变化出现缺口 |
 
 每个场景至少两张：**VISR 关闭 / 开启**，同一机位、同一时刻、同一天气。
 
@@ -63,22 +64,39 @@ testshots/2026-12-03/
 
 - [ ] 地形：山脊/地形与天空的交界连续、完整；**没有**等高线或网格线；没有断裂。
 - [ ] 建筑：上、下、左、右都有轮廓；不是只有顶部。
-- [ ] 建筑：友方、敌方、中立都处理；地图元素建筑不是唯一被处理的。
-- [ ] 单位：空中/海上/地面都有轮廓 + 内部填充。
-- [ ] 地面：有低强度增亮，不是只有线。
-- [ ] 天空：有蓝色填充。
+- [ ] 建筑：友方、敌方、中立都处理；共用同一套轮廓颜色/线宽。
+- [ ] 静态建筑/设施：轮廓来自 mask 类别边界；与地形/其它类别相邻时，深度接近也不会消失。
+- [ ] 同类相邻对象（两辆同阵营坦克、两栋 Static 建筑）合并外轮廓是预期行为；
+      不应出现随距离/深度变化的闪烁。
+- [ ] 单位：空中/海上/地面都有轮廓 + 物体填充。
+- [ ] 地形：有物体填充，不是只有线。
+- [ ] 天空：有独立填充。
+- [ ] 轮廓：地形边缘、海岸线、单位/建筑使用同一个 `2. Outline/Color`。
 - [ ] 海岸线：只有陆地与水面交界的一条线；海面不发光；水下地形不被点亮。
 - [ ] 云雾/烟雾/透明特效**不遮挡**轮廓。
 - [ ] 模型/建筑/地形**正常遮挡**轮廓。
-- [ ] 透明灯光贴图、玻璃、透明特效不被填充/描边，也不遮挡 VISR。
+- [ ] 透明灯光贴图、玻璃、透明特效不被填充/描边，也不遮挡 VISR（透明剔除始终启用）。
 - [ ] VISR 单独开、和夜视同时开都正确；同时开时 VISR 不被绿色滤镜改色。
+- [ ] 噪点关闭时画面与最简版一致；开启后只有 VISR 叠加层出现颗粒。
+- [ ] 中心角度限制关闭时全屏；开启 60°/90°/180° 时可见范围随角度变化，边缘平滑。
+- [ ] 中心角度限制开启后，噪点同样被限制在锥角内。
+- [ ] `99. Debug/MaskDebug=true` 时出现彩色 mask 覆盖与图例；
+      地形、Static、建筑、单位、水面颜色可区分；品红区域表示有深度但无 mask 条目。
+- [ ] MaskDebug 开关实时生效；关闭后恢复正常轮廓/填充。
+- [ ] MASK DEBUG 日志中的 `UNREGISTERED visible` 应只包含灯光/透明特效；
+      若出现建筑/单位主体，记录其 layer、parent、type 供注册侧修复。
+- [ ] `MaskAll=true` 时缺失对象若出现，说明已注册但被视锥/LOD 剔除；
+- [ ] `F8` 导出的 `unit-dump-*.txt` 中，最近单位应满足
+      `batched>0`（进入 mask 批次）、`layer=1`、`cockpit=0`、`forceOff=0`。
+      0.2.23 起深度与类别由同一次 MRT 绘制写入，`batched>0` 即应出现 mask 颜色。
 
 ### 交互
 
 - [ ] `V` 可切换；改键后生效。
 - [ ] 主径向菜单有 `VISR` 项，可切换。
 - [ ] 左上角有 `VISR` 指示；`ShowHud=false` 时消失。
-- [ ] F1 配置界面能看到所有配置并实时生效。
+- [ ] F1 配置界面能看到 5 组最简配置并实时生效。
+- [ ] 旧版 cfg 升级后，新配置能正常生成（旧键不再读取）。
 
 ### 性能
 
@@ -91,7 +109,7 @@ testshots/2026-12-03/
 
 - [ ] 无 `NullReferenceException`、`ArgumentException`、`Shader property not found`。
 - [ ] 没有每帧刷屏的错误。
-- [ ] `VerboseLogging=true` 时批次数合理（城市 < 1000 批，视具体地图）。
+- [ ] 首帧日志里的 visible/parts/batches 数量合理（城市 < 1000 批，视具体地图）。
 
 ## 4. 视觉基线标签
 
@@ -123,12 +141,21 @@ git checkout visual/NNNN
 | 现象 | 优先检查 |
 | --- | --- |
 | 完全没有 VISR | 日志是否加载 bundle；`Enabled`/`StartEnabled`；主相机是否为 Base；`HasAnyTargets` |
+| MaskDebug 没有颜色 | VISR 是否激活；是否已更新配套 bundle（`_DebugMode`/`_MaskSchema`）；材质 blend 是否切换 |
 | 只有天空变蓝，没有地形线 | terrain 扫描数量；`terrainMaterial` 是否拿到；depth 是否被天空物体写满 |
 | 建筑只有上缘 | 是否误用了旧 shader；确认 bundle 是新的 `Composite` |
 | 建筑底部缺线 | 邻居分类是否把地形误判为同通道；`Mask` 的 ZWrite 是否打开 |
+| 建筑/单位时隐时现 | 已不再读取 `Renderer.isVisible`；单位/建筑单位画该组所有已注册等级；按 `F8` 导出 `unit-dump-*.txt`，先看最近单位的 `reg/entries/act/en/frustum/unreg` 与未注册 renderer 明细 |
+| 远景单位/建筑缺 mask | 单位/建筑单位会画所有已注册等级；静态目标看 `partial` 与 `fallback`；若 dump 中 `unreg>0` 或 `entries=0`，是注册问题 |
+| 城市掉帧 | 批次数量、LOD 重复；每个 LODGroup 只画一个等级，但远景画 LOD0，顶点开销高于 Unity 当前 LOD |
+| 静态建筑/设施没有轮廓 | 是否仍被归到 `Terrain`；检查 `Static` 通道与 `SampleSolidRing` |
+| 同类对象接缝没有线 | 预期限制：mask 只到类别级；需要逐对象 ID 才能拆开 |
 | 海面整片发亮 | `Water` 通道是否被填了颜色；检查 `Palette`/shader 的 water 分支 |
 | 水下地形发亮 | 水面没有写进 mask；`WaterSource` 是否解析成功 |
 | 透明物遮挡轮廓 | 该材质是否在 opaque 队列；`SolidClassifier` 是否判为 solid |
+| 轮廓颜色不对/分工种失效 | 是否误装了旧版 DLL 或旧 bundle；最简版所有轮廓共用一个 `OutlineColor` |
 | 轮廓发绿/被夜视染色 | 合成是否在 `AfterRenderingPostProcessing`；是否误采样相机颜色 |
-| 城市掉帧 | 批次数、LOD 重复、`MinAngularSize`、`MaxDistance` |
+| 噪点不出现 | `4. Noise/Enabled`；`Strength` 是否为 0；是否在 VISR 激活且 HasAnyTargets |
+| 中心限制无效/全黑 | `5. Center limit/Angle`；相机 FOV 是否异常；shader 是否收到 `_CenterLimit*` |
+| 城市掉帧 | 批次数量、LOD 重复；可见性现在跟随 Unity，mask 会绘制更多远景/小目标 |
 | 黑洞/重复渲染 | 是否出现两套深度来源；检查是否还有旧 NOBNV 同时加载 |

@@ -19,10 +19,44 @@ namespace NOVISR.Targets
             "transparent", "glass", "smoke", "cloud", "particle", "sprite",
             "decal", "flare", "glow", "beam", "laser", "tracer", "hologram",
             "water", "ocean", "skybox", "fog", "volume", "halo", "lightcard",
-            "lightdecal", "lightcone", "lightcone",
+            "lightdecal", "lightcone", "fade", "additive", "multiply",
+            "alphablend", "vfx", "fx/", "afterburner", "exhaust", "propblur",
+            "windshield", "refract", "distort", "shockwave", "grassblocker",
+            "invisible", "trail", "ribbon", "billboard", "heathaze",
+            "heatshimmer", "heatdistort", "shimmer", "haze", "plume", "flame",
+        };
+
+        private static readonly string[] TransparentMaterialMarkers =
+        {
+            "grassblocker", "lightblocker", "lightcard", "lightcone",
+            "lightdecal", "invisible", "shadowonly", "windshield",
+            "canopyglass", "cockpitglass", "heathaze", "heatshimmer",
+            "heatdistort", "afterburner", "exhaust", "plume", "flame",
+        };
+
+        private static readonly string[] OwnAircraftGlassMarkers =
+        {
+            "glass", "windshield", "windscreen", "visor", "hologram",
+        };
+
+        private static readonly string[] OwnAircraftFrameAllowMarkers =
+        {
+            "frame", "strut", "brace", "hinge", "trim", "rail", "seal",
+        };
+
+        private static readonly string[] TransparentKeywords =
+        {
+            "_SURFACE_TYPE_TRANSPARENT",
+            "_ALPHABLEND_ON",
+            "_ALPHAPREMULTIPLY_ON",
+            "_ALPHAMODULATE_ON",
+            "_FADING_ON",
+            "_SOFTPARTICLES_ON",
+            "SOFTPARTICLES_ON",
         };
 
         private readonly Dictionary<Material, bool> _cache = new Dictionary<Material, bool>(512);
+        private readonly Dictionary<Material, bool> _doubleSidedCache = new Dictionary<Material, bool>(512);
 
         internal bool IsSolid(Material material)
         {
@@ -39,9 +73,81 @@ namespace NOVISR.Targets
             return solid;
         }
 
+        internal bool IsDoubleSided(Material material)
+        {
+            if (material == null)
+                return false;
+
+            if (_doubleSidedCache.TryGetValue(material, out bool cached))
+                return cached;
+
+            bool doubleSided = ComputeDoubleSided(material);
+            if (_doubleSidedCache.Count > 8192)
+                _doubleSidedCache.Clear();
+            _doubleSidedCache[material] = doubleSided;
+            return doubleSided;
+        }
+
+        internal bool IsOwnAircraftSolid(Material material)
+        {
+            if (!IsSolid(material))
+                return false;
+
+            try
+            {
+                if (IsGlassString(material.name))
+                    return false;
+
+                string shaderName = material.shader != null ? material.shader.name : string.Empty;
+                if (IsGlassString(shaderName))
+                    return false;
+
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        internal static bool IsOwnAircraftGlassRenderer(Renderer renderer)
+        {
+            if (renderer == null)
+                return true;
+
+            return IsGlassString(renderer.gameObject.name);
+        }
+
+        private static bool IsGlassString(string value)
+        {
+            if (!ContainsAnyMarker(value, OwnAircraftGlassMarkers))
+                return false;
+
+            return !ContainsAnyMarker(value, OwnAircraftFrameAllowMarkers);
+        }
+
         internal void Clear()
         {
             _cache.Clear();
+            _doubleSidedCache.Clear();
+        }
+
+        private static bool ComputeDoubleSided(Material material)
+        {
+            try
+            {
+                if (material.HasProperty("_Cull") && material.GetFloat("_Cull") < 0.5f)
+                    return true;
+                if (material.HasProperty("_DoubleSidedEnable") && material.GetFloat("_DoubleSidedEnable") > 0.5f)
+                    return true;
+                if (material.IsKeywordEnabled("_DOUBLESIDED_ON"))
+                    return true;
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static bool Compute(Material material)
@@ -63,20 +169,23 @@ namespace NOVISR.Targets
                     return false;
 
                 string shaderName = material.shader.name ?? string.Empty;
-                string lowerShader = shaderName.ToLowerInvariant();
-                for (int i = 0; i < TransparentShaderMarkers.Length; i++)
-                {
-                    if (lowerShader.Contains(TransparentShaderMarkers[i]))
-                        return false;
-                }
+                if (ContainsAnyMarker(shaderName, TransparentShaderMarkers))
+                    return false;
+
+                if (ContainsAnyMarker(material.name, TransparentMaterialMarkers))
+                    return false;
 
                 if (material.HasProperty("_Surface") && material.GetFloat("_Surface") > 0.5f)
                     return false;
 
-                if (material.IsKeywordEnabled("_SURFACE_TYPE_TRANSPARENT") ||
-                    material.IsKeywordEnabled("_ALPHABLEND_ON") ||
-                    material.IsKeywordEnabled("_ALPHAPREMULTIPLY_ON"))
+                if (material.HasProperty("_Mode") && material.GetFloat("_Mode") > 1.5f)
                     return false;
+
+                for (int i = 0; i < TransparentKeywords.Length; i++)
+                {
+                    if (material.IsKeywordEnabled(TransparentKeywords[i]))
+                        return false;
+                }
 
                 if (material.HasProperty("_ZWrite") && material.GetFloat("_ZWrite") < 0.5f)
                     return false;
@@ -105,6 +214,20 @@ namespace NOVISR.Targets
         {
             return !string.IsNullOrEmpty(value) &&
                    value.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static bool ContainsAnyMarker(string value, string[] markers)
+        {
+            if (string.IsNullOrEmpty(value))
+                return false;
+
+            for (int i = 0; i < markers.Length; i++)
+            {
+                if (value.IndexOf(markers[i], StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+            }
+
+            return false;
         }
     }
 }

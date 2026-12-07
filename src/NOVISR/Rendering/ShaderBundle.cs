@@ -11,17 +11,26 @@ namespace NOVISR.Rendering
     internal sealed class ShaderBundle : IDisposable
     {
         internal const string DepthShaderName = "Hidden/NOVISR/Depth";
+        internal const string DepthIndirectShaderName = "Hidden/NOVISR/DepthIndirect";
         internal const string MaskShaderName = "Hidden/NOVISR/Mask";
         internal const string CompositeShaderName = "Hidden/NOVISR/Composite";
+        internal const string ProbeShaderName = "Hidden/NOVISR/Probe";
+        internal const string HiZComputeName = "HiZCulling";
 
         private AssetBundle _bundle;
 
         internal Shader DepthShader { get; private set; }
+        internal Shader DepthIndirectShader { get; private set; }
         internal Shader MaskShader { get; private set; }
         internal Shader CompositeShader { get; private set; }
+        internal Shader ProbeShader { get; private set; }
+        internal ComputeShader HiZCompute { get; private set; }
 
         internal bool Loaded =>
-            DepthShader != null && MaskShader != null && CompositeShader != null;
+            DepthShader != null && MaskShader != null && CompositeShader != null && ProbeShader != null;
+
+        internal bool SupportsHiZ =>
+            DepthIndirectShader != null && HiZCompute != null && SystemInfo.supportsComputeShaders;
 
         internal bool Load(string directory)
         {
@@ -59,18 +68,38 @@ namespace NOVISR.Rendering
                         case DepthShaderName:
                             DepthShader = shader;
                             break;
+                        case DepthIndirectShaderName:
+                            DepthIndirectShader = shader;
+                            break;
                         case MaskShaderName:
                             MaskShader = shader;
                             break;
                         case CompositeShaderName:
                             CompositeShader = shader;
                             break;
+                        case ProbeShaderName:
+                            ProbeShader = shader;
+                            break;
+                    }
+                }
+
+                ComputeShader[] computes = _bundle.LoadAllAssets<ComputeShader>();
+                for (int i = 0; i < computes.Length; i++)
+                {
+                    ComputeShader compute = computes[i];
+                    if (compute == null)
+                        continue;
+
+                    if (string.Equals(compute.name, HiZComputeName, StringComparison.OrdinalIgnoreCase) ||
+                        HiZCompute == null)
+                    {
+                        HiZCompute = compute;
                     }
                 }
 
                 if (!Loaded)
                 {
-                    Core.Log.Error("Shader bundle did not contain all three VISR shaders.");
+                    Core.Log.Error("Shader bundle did not contain all four VISR shaders.");
                     Dispose();
                     return false;
                 }
@@ -102,8 +131,11 @@ namespace NOVISR.Rendering
         public void Dispose()
         {
             DepthShader = null;
+            DepthIndirectShader = null;
             MaskShader = null;
             CompositeShader = null;
+            ProbeShader = null;
+            HiZCompute = null;
 
             if (_bundle != null)
             {

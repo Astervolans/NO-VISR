@@ -4,101 +4,112 @@ using NOVISR.Core;
 namespace NOVISR.Rendering
 {
     /// <summary>
-    /// Resolved per-frame colours. Simple mode is applied here so the shader only
-    /// ever sees one final colour per channel.
+    /// Resolved per-frame per-category outline and fill tables in linear space,
+    /// supporting both Monochrome (unified style) and FullColor (faction/type) modes.
     /// </summary>
     internal sealed class Palette
     {
-        private static readonly int CategoryCount = (int)VisrCategory.Count;
-
-        internal readonly Color[] Outline = new Color[CategoryCount];
-        internal readonly Color[] Fill = new Color[CategoryCount];
-        internal readonly float[] FillStrength = new float[CategoryCount];
-
-        internal Color SkyFill;
-        internal float SkyFillStrength;
-        internal Color Coast;
-        internal float CoastStrength;
+        internal readonly Vector4[] Outlines = new Vector4[(int)VisrCategory.Count];
+        internal readonly Vector4[] Fills = new Vector4[(int)VisrCategory.Count];
+        internal Color CoastOutline;
+        internal float Width;
 
         internal void Refresh(VisrConfig config)
         {
-            Color friendlyOutline = ColorUtil.ToLinear(config.SimpleFriendlyOutline.Value);
-            Color friendlyFill = ColorUtil.ToLinear(config.SimpleFriendlyFill.Value);
-            Color enemyOutline = ColorUtil.ToLinear(config.SimpleEnemyOutline.Value);
-            Color enemyFill = ColorUtil.ToLinear(config.SimpleEnemyFill.Value);
+            Width = Mathf.Clamp(config.OutlineWidth.Value, 0.5f, 6f);
+            float intensity = Mathf.Max(0f, config.OutlineIntensity.Value);
 
-            bool simple = config.SimpleMode.Value;
-            float buildingStrength = config.BuildingFillStrength.Value;
-            float unitStrength = config.UnitFillStrength.Value;
+            if (config.ColorMode.Value == VisrColorMode.Monochrome)
+            {
+                Color outline = ColorUtil.ToLinear(config.OutlineColor.Value) * intensity;
+                outline.a = 1f;
+                Vector4 outlineVec = outline;
 
-            Set(VisrCategory.Terrain,
-                config.TerrainOutline.Value, config.TerrainFill.Value,
-                config.TerrainFillStrength.Value);
+                Color objectFill = ToFillTint(config.ObjectFillColor.Value) *
+                                   Mathf.Clamp01(config.ObjectFillStrength.Value);
+                objectFill.a = 1f;
+                Vector4 objectFillVec = objectFill;
 
-            Set(VisrCategory.Static,
-                config.StaticOutline.Value, config.StaticFill.Value,
-                config.StaticFillStrength.Value);
+                Color skyFill = ToFillTint(config.SkyFillColor.Value) *
+                                Mathf.Clamp01(config.SkyFillStrength.Value);
+                skyFill.a = 1f;
 
-            Set(VisrCategory.BuildingFriendly,
-                simple ? friendlyOutline : config.BuildingFriendlyOutline.Value,
-                simple ? friendlyFill : config.BuildingFriendlyFill.Value,
-                buildingStrength);
-            Set(VisrCategory.BuildingEnemy,
-                simple ? enemyOutline : config.BuildingEnemyOutline.Value,
-                simple ? enemyFill : config.BuildingEnemyFill.Value,
-                buildingStrength);
-            Set(VisrCategory.BuildingNeutral,
-                config.BuildingNeutralOutline.Value, config.BuildingNeutralFill.Value,
-                buildingStrength);
+                Outlines[(int)VisrCategory.None] = Vector4.zero;
+                Fills[(int)VisrCategory.None] = skyFill;
 
-            Set(VisrCategory.AirFriendly,
-                simple ? friendlyOutline : config.AirFriendlyOutline.Value,
-                simple ? friendlyFill : config.AirFriendlyFill.Value,
-                unitStrength);
-            Set(VisrCategory.AirEnemy,
-                simple ? enemyOutline : config.AirEnemyOutline.Value,
-                simple ? enemyFill : config.AirEnemyFill.Value,
-                unitStrength);
+                for (int i = (int)VisrCategory.Terrain; i < (int)VisrCategory.Water; i++)
+                {
+                    Outlines[i] = outlineVec;
+                    Fills[i] = objectFillVec;
+                }
 
-            Set(VisrCategory.SeaFriendly,
-                simple ? friendlyOutline : config.SeaFriendlyOutline.Value,
-                simple ? friendlyFill : config.SeaFriendlyFill.Value,
-                unitStrength);
-            Set(VisrCategory.SeaEnemy,
-                simple ? enemyOutline : config.SeaEnemyOutline.Value,
-                simple ? enemyFill : config.SeaEnemyFill.Value,
-                unitStrength);
+                Outlines[(int)VisrCategory.Water] = Vector4.zero;
+                Fills[(int)VisrCategory.Water] = Vector4.zero;
+                CoastOutline = outline;
+                return;
+            }
 
-            Set(VisrCategory.GroundFriendly,
-                simple ? friendlyOutline : config.GroundFriendlyOutline.Value,
-                simple ? friendlyFill : config.GroundFriendlyFill.Value,
-                unitStrength);
-            Set(VisrCategory.GroundEnemy,
-                simple ? enemyOutline : config.GroundEnemyOutline.Value,
-                simple ? enemyFill : config.GroundEnemyFill.Value,
-                unitStrength);
+            // FullColor mode: broad units (buildings, air, sea, ground) share Friendly / Enemy / Neutral colours.
+            float terrainStrength = Mathf.Clamp01(config.TerrainFillStrength.Value);
+            float unitStrength = Mathf.Clamp01(config.UnitFillStrength.Value);
+            float skyStrength = Mathf.Clamp01(config.FullSkyFillStrength.Value);
 
-            Set(VisrCategory.UnitNeutral,
-                config.NeutralUnitOutline.Value, config.NeutralUnitFill.Value,
-                unitStrength);
+            Outlines[(int)VisrCategory.None] = Vector4.zero;
+            Fills[(int)VisrCategory.None] = ScaleFill(config.FullSkyFill.Value, skyStrength);
 
-            // Water is deliberately inert: it only feeds the coastline detector.
-            Outline[(int)VisrCategory.Water] = Color.black;
-            Fill[(int)VisrCategory.Water] = Color.black;
-            FillStrength[(int)VisrCategory.Water] = 0f;
+            SetEntry(VisrCategory.Terrain, config.TerrainOutline.Value, config.TerrainFill.Value, intensity, terrainStrength);
+            SetEntry(VisrCategory.Static, config.StaticOutline.Value, config.StaticFill.Value, intensity, terrainStrength);
 
-            SkyFill = ColorUtil.ToLinear(config.SkyFill.Value);
-            SkyFillStrength = config.SkyFillStrength.Value;
-            Coast = ColorUtil.ToLinear(config.CoastOutline.Value);
-            CoastStrength = config.CoastStrength.Value;
+            SetEntry(VisrCategory.BuildingFriendly, config.FriendlyUnitOutline.Value, config.FriendlyUnitFill.Value, intensity, unitStrength);
+            SetEntry(VisrCategory.BuildingEnemy, config.EnemyUnitOutline.Value, config.EnemyUnitFill.Value, intensity, unitStrength);
+            SetEntry(VisrCategory.BuildingNeutral, config.NeutralUnitOutline.Value, config.NeutralUnitFill.Value, intensity, unitStrength);
+
+            SetEntry(VisrCategory.UnitAirFriendly, config.FriendlyUnitOutline.Value, config.FriendlyUnitFill.Value, intensity, unitStrength);
+            SetEntry(VisrCategory.UnitAirEnemy, config.EnemyUnitOutline.Value, config.EnemyUnitFill.Value, intensity, unitStrength);
+            SetEntry(VisrCategory.UnitSeaFriendly, config.FriendlyUnitOutline.Value, config.FriendlyUnitFill.Value, intensity, unitStrength);
+            SetEntry(VisrCategory.UnitSeaEnemy, config.EnemyUnitOutline.Value, config.EnemyUnitFill.Value, intensity, unitStrength);
+            SetEntry(VisrCategory.UnitGroundFriendly, config.FriendlyUnitOutline.Value, config.FriendlyUnitFill.Value, intensity, unitStrength);
+            SetEntry(VisrCategory.UnitGroundEnemy, config.EnemyUnitOutline.Value, config.EnemyUnitFill.Value, intensity, unitStrength);
+            SetEntry(VisrCategory.UnitNeutral, config.NeutralUnitOutline.Value, config.NeutralUnitFill.Value, intensity, unitStrength);
+
+            Outlines[(int)VisrCategory.Water] = Vector4.zero;
+            Fills[(int)VisrCategory.Water] = Vector4.zero;
+
+            Color coast = ColorUtil.ToLinear(config.CoastOutline.Value) * intensity;
+            coast.a = 1f;
+            CoastOutline = coast;
         }
 
-        private void Set(VisrCategory category, Color outline, Color fill, float strength)
+        private void SetEntry(VisrCategory category, Color outlineSrgb, Color fillSrgb, float intensity, float fillStrength)
         {
-            int index = (int)category;
-            Outline[index] = ColorUtil.ToLinear(outline);
-            Fill[index] = ColorUtil.ToLinear(fill);
-            FillStrength[index] = Mathf.Clamp01(strength);
+            Color outline = ColorUtil.ToLinear(outlineSrgb) * intensity;
+            outline.a = 1f;
+            Outlines[(int)category] = outline;
+            Fills[(int)category] = ScaleFill(fillSrgb, fillStrength);
+        }
+
+        private static Vector4 ScaleFill(Color fillSrgb, float strength)
+        {
+            Color fill = ToFillTint(fillSrgb) * strength;
+            fill.a = 1f;
+            return fill;
+        }
+
+        private static Color ToFillTint(Color srgb)
+        {
+            Color linear = ColorUtil.ToLinear(srgb);
+            if (QualitySettings.activeColorSpace != ColorSpace.Linear)
+                return linear;
+
+            float maxSrgb = Mathf.Max(srgb.r, Mathf.Max(srgb.g, srgb.b));
+            float maxLinear = Mathf.Max(linear.r, Mathf.Max(linear.g, linear.b));
+            if (maxLinear <= 1e-4f || maxSrgb <= 1e-4f)
+                return linear;
+
+            // Preserve linear hue while preventing gamma compression from crushing dark
+            // additive fill colours to near-zero before FillStrength is applied.
+            float scale = maxSrgb / maxLinear;
+            return new Color(linear.r * scale, linear.g * scale, linear.b * scale, srgb.a);
         }
     }
 }

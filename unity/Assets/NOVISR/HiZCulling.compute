@@ -1,0 +1,262 @@
+#pragma kernel BuildHiZMip0
+#pragma kernel DownsampleHiZMip
+#pragma kernel CullInstances
+
+struct VisrGpuInstance
+{
+    float4 row0;
+    float4 row1;
+    float4 row2;
+    uint4 meta; // x = batchIndex, y = VisrCategory (0..13), z = unitOwned, w = reserved
+};
+
+struct VisrBatchBounds
+{
+    float4 minPad; // xyz = local bounds.min - pad
+    float4 maxPad; // xyz = local bounds.max + pad, w > 0.5 => bypass Hi-Z cull
+};
+
+struct DrawIndexedArgs
+{
+    uint indexCountPerInstance;
+    uint instanceCount;
+    uint startIndexLocation;
+    uint baseVertexLocation;
+    uint startInstanceLocation;
+};
+
+Texture2D<float> _SourceDepth;
+Texture2D<float> _SrcMipTex;
+RWTexture2D<float> _DstMip;
+
+uint _SrcWidth;
+uint _SrcHeight;
+uint _DstWidth;
+uint _DstHeight;
+uint _SrcMipLevel;
+
+StructuredBuffer<VisrGpuInstance> _VisrInstances;
+StructuredBuffer<VisrBatchBounds> _BatchBounds;
+StructuredBuffer<uint> _BatchBaseOffsets;
+Texture2D<float> _HiZTex;
+
+RWStructuredBuffer<uint> _VisibleIndices;
+RWStructuredBuffer<DrawIndexedArgs> _ArgsBuffer;
+RWStructuredBuffer<uint> _CullDebugCounts; // [0] = visible, [1] = occluded
+
+uint _InstanceCount;
+uint _BatchCount;
+uint _HiZWidth;
+uint _HiZHeight;
+uint _HiZMipCount;
+uint _FlipUvY;
+uint _EnableDebugCount;
+float _NearClip;
+float _DepthBias;
+float4x4 _ViewMatrix;
+float4x4 _GpuProjMatrix;
+
+[numthreads(8, 8, 1)]
+void BuildHiZMip0(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _DstWidth || id.y >= _DstHeight)
+        return;
+
+    uint sx = id.x * 2u;
+    uint sy = id.y * 2u;
+    uint maxX = _SrcWidth - 1u;
+    uint maxY = _SrcHeight - 1u;
+
+    float d00 = _SourceDepth.Load(int3(min(sx, maxX), min(sy, maxY), 0));
+    float d10 = _SourceDepth.Load(int3(min(sx + 1u, maxX), min(sy, maxY), 0));
+    float d01 = _SourceDepth.Load(int3(min(sx, maxX), min(sy + 1u, maxY), 0));
+    float d11 = _SourceDepth.Load(int3(min(sx + 1u, maxX), min(sy + 1u, maxY), 0));
+    float d = max(max(d00, d10), max(d01, d11));
+
+    bool extraX = ((_SrcWidth & 1u) != 0u) && (id.x == _DstWidth - 1u) && (sx + 2u <= maxX);
+    bool extraY = ((_SrcHeight & 1u) != 0u) && (id.y == _DstHeight - 1u) && (sy + 2u <= maxY);
+
+    if (extraX)
+    {
+        float dx0 = _SourceDepth.Load(int3(sx + 2u, min(sy, maxY), 0));
+        float dx1 = _SourceDepth.Load(int3(sx + 2u, min(sy + 1u, maxY), 0));
+        d = max(d, max(dx0, dx1));
+    }
+    if (extraY)
+    {
+        float dy0 = _SourceDepth.Load(int3(min(sx, maxX), sy + 2u, 0));
+        float dy1 = _SourceDepth.Load(int3(min(sx + 1u, maxX), sy + 2u, 0));
+        d = max(d, max(dy0, dy1));
+    }
+    if (extraX && extraY)
+    {
+        float dxy = _SourceDepth.Load(int3(sx + 2u, sy + 2u, 0));
+        d = max(d, dxy);
+    }
+
+    _DstMip[id.xy] = d;
+}
+
+[numthreads(8, 8, 1)]
+void DownsampleHiZMip(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _DstWidth || id.y >= _DstHeight)
+        return;
+
+    uint sx = id.x * 2u;
+    uint sy = id.y * 2u;
+    uint maxX = _SrcWidth - 1u;
+    uint maxY = _SrcHeight - 1u;
+    int m = (int)_SrcMipLevel;
+
+    float d00 = _SrcMipTex.Load(int3(min(sx, maxX), min(sy, maxY), m));
+    float d10 = _SrcMipTex.Load(int3(min(sx + 1u, maxX), min(sy, maxY), m));
+    float d01 = _SrcMipTex.Load(int3(min(sx, maxX), min(sy + 1u, maxY), m));
+    float d11 = _SrcMipTex.Load(int3(min(sx + 1u, maxX), min(sy + 1u, maxY), m));
+    float d = max(max(d00, d10), max(d01, d11));
+
+    bool extraX = ((_SrcWidth & 1u) != 0u) && (id.x == _DstWidth - 1u) && (sx + 2u <= maxX);
+    bool extraY = ((_SrcHeight & 1u) != 0u) && (id.y == _DstHeight - 1u) && (sy + 2u <= maxY);
+
+    if (extraX)
+    {
+        float dx0 = _SrcMipTex.Load(int3(sx + 2u, min(sy, maxY), m));
+        float dx1 = _SrcMipTex.Load(int3(sx + 2u, min(sy + 1u, maxY), m));
+        d = max(d, max(dx0, dx1));
+    }
+    if (extraY)
+    {
+        float dy0 = _SrcMipTex.Load(int3(min(sx, maxX), sy + 2u, m));
+        float dy1 = _SrcMipTex.Load(int3(min(sx + 1u, maxX), sy + 2u, m));
+        d = max(d, max(dy0, dy1));
+    }
+    if (extraX && extraY)
+    {
+        float dxy = _SrcMipTex.Load(int3(sx + 2u, sy + 2u, m));
+        d = max(d, dxy);
+    }
+
+    _DstMip[id.xy] = d;
+}
+
+float3 TransformPoint(VisrGpuInstance inst, float3 p)
+{
+    return float3(
+        dot(inst.row0.xyz, p) + inst.row0.w,
+        dot(inst.row1.xyz, p) + inst.row1.w,
+        dot(inst.row2.xyz, p) + inst.row2.w
+    );
+}
+
+[numthreads(64, 1, 1)]
+void CullInstances(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= _InstanceCount)
+        return;
+
+    VisrGpuInstance inst = _VisrInstances[i];
+    uint batchIdx = inst.meta.x;
+    if (batchIdx >= _BatchCount)
+        return;
+
+    VisrBatchBounds bounds = _BatchBounds[batchIdx];
+    float3 bMin = bounds.minPad.xyz;
+    float3 bMax = bounds.maxPad.xyz;
+
+    bool visible = true;
+
+    if (bounds.maxPad.w < 0.5)
+    {
+        float minEyeDepth = 1e30;
+        float2 ndcMin = float2(1e30, 1e30);
+        float2 ndcMax = float2(-1e30, -1e30);
+        bool touchesNear = false;
+
+        [unroll]
+        for (int c = 0; c < 8; c++)
+        {
+            float3 localCorner = float3(
+                (c & 1) ? bMax.x : bMin.x,
+                (c & 2) ? bMax.y : bMin.y,
+                (c & 4) ? bMax.z : bMin.z
+            );
+            float3 worldPos = TransformPoint(inst, localCorner);
+            float4 viewPos = mul(_ViewMatrix, float4(worldPos, 1.0));
+            float eyeDepth = -viewPos.z;
+            minEyeDepth = min(minEyeDepth, eyeDepth);
+
+            if (eyeDepth <= _NearClip + 0.5)
+            {
+                touchesNear = true;
+                break;
+            }
+
+            float4 clipPos = mul(_GpuProjMatrix, viewPos);
+            if (clipPos.w <= 0.0001)
+            {
+                touchesNear = true;
+                break;
+            }
+
+            float2 ndc = clipPos.xy / clipPos.w;
+            ndcMin = min(ndcMin, ndc);
+            ndcMax = max(ndcMax, ndc);
+        }
+
+        if (!touchesNear)
+        {
+            if (ndcMax.x < -1.02 || ndcMin.x > 1.02 || ndcMax.y < -1.02 || ndcMin.y > 1.02)
+            {
+                visible = false;
+            }
+            else
+            {
+                float2 uv0 = float2(
+                    ndcMin.x * 0.5 + 0.5,
+                    _FlipUvY != 0u ? (0.5 - ndcMax.y * 0.5) : (ndcMin.y * 0.5 + 0.5)
+                );
+                float2 uv1 = float2(
+                    ndcMax.x * 0.5 + 0.5,
+                    _FlipUvY != 0u ? (0.5 - ndcMin.y * 0.5) : (ndcMax.y * 0.5 + 0.5)
+                );
+
+                float2 padUv = float2(0.5 / (float)_HiZWidth, 0.5 / (float)_HiZHeight);
+                float2 uvMin = saturate(uv0 - padUv);
+                float2 uvMax = saturate(uv1 + padUv);
+
+                float2 rectPx = (uvMax - uvMin) * float2((float)_HiZWidth, (float)_HiZHeight);
+                float maxSpan = max(rectPx.x, rectPx.y);
+                int mip = clamp((int)ceil(log2(max(maxSpan, 1.0))), 0, (int)_HiZMipCount - 1);
+
+                uint2 mipSize = max(uint2(1u, 1u), uint2(_HiZWidth >> mip, _HiZHeight >> mip));
+                int2 tMin = clamp((int2)floor(uvMin * (float2)mipSize), int2(0, 0), (int2)mipSize - 1);
+                int2 tMax = clamp((int2)floor(uvMax * (float2)mipSize), int2(0, 0), (int2)mipSize - 1);
+
+                float d00 = _HiZTex.Load(int3(tMin.x, tMin.y, mip));
+                float d10 = _HiZTex.Load(int3(tMax.x, tMin.y, mip));
+                float d01 = _HiZTex.Load(int3(tMin.x, tMax.y, mip));
+                float d11 = _HiZTex.Load(int3(tMax.x, tMax.y, mip));
+                float maxOccluderDepth = max(max(d00, d10), max(d01, d11));
+
+                if ((minEyeDepth - _DepthBias) > maxOccluderDepth)
+                    visible = false;
+            }
+        }
+    }
+
+    if (visible)
+    {
+        uint localSlot;
+        InterlockedAdd(_ArgsBuffer[batchIdx].instanceCount, 1u, localSlot);
+        uint outIdx = _BatchBaseOffsets[batchIdx] + localSlot;
+        _VisibleIndices[outIdx] = i;
+
+        if (_EnableDebugCount != 0u)
+            InterlockedAdd(_CullDebugCounts[0], 1u);
+    }
+    else if (_EnableDebugCount != 0u)
+    {
+        InterlockedAdd(_CullDebugCounts[1], 1u);
+    }
+}
