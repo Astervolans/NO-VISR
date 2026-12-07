@@ -56,6 +56,7 @@ namespace NOVISR.Targets
         };
 
         private readonly Dictionary<Material, bool> _cache = new Dictionary<Material, bool>(512);
+        private readonly Dictionary<Material, bool> _ownSolidCache = new Dictionary<Material, bool>(128);
         private readonly Dictionary<Material, bool> _doubleSidedCache = new Dictionary<Material, bool>(512);
 
         internal bool IsSolid(Material material)
@@ -66,7 +67,7 @@ namespace NOVISR.Targets
             if (_cache.TryGetValue(material, out bool cached))
                 return cached;
 
-            bool solid = Compute(material);
+            bool solid = Compute(material, allowPreGeometryQueue: false);
             if (_cache.Count > 8192)
                 _cache.Clear();
             _cache[material] = solid;
@@ -90,10 +91,20 @@ namespace NOVISR.Targets
 
         internal bool IsOwnAircraftSolid(Material material)
         {
-            if (!IsSolid(material))
+            if (material == null)
                 return false;
 
-            return !IsOwnAircraftGlassMaterial(material);
+            if (_ownSolidCache.TryGetValue(material, out bool cached))
+                return cached;
+
+            // Cockpit interiors often use render queues slightly below Geometry (e.g. 1957)
+            // so they draw before external/world geometry; accept pre-Geometry opaque queues
+            // for our own aircraft while still excluding glass and transparent shaders.
+            bool solid = Compute(material, allowPreGeometryQueue: true) && !IsOwnAircraftGlassMaterial(material);
+            if (_ownSolidCache.Count > 2048)
+                _ownSolidCache.Clear();
+            _ownSolidCache[material] = solid;
+            return solid;
         }
 
         internal static bool IsOwnAircraftGlassMaterial(Material material)
@@ -134,6 +145,7 @@ namespace NOVISR.Targets
         internal void Clear()
         {
             _cache.Clear();
+            _ownSolidCache.Clear();
             _doubleSidedCache.Clear();
         }
 
@@ -155,22 +167,26 @@ namespace NOVISR.Targets
             }
         }
 
-        private static bool Compute(Material material)
+        private static bool Compute(Material material, bool allowPreGeometryQueue)
         {
             try
             {
                 if (material.shader == null)
                     return false;
 
-                // Keep the mask set identical to the depth prepass queue range:
-                // Background (< Geometry) is excluded so sky domes never become
-                // mask targets; Transparent and later is excluded as non-solid.
+                // Keep the world mask set identical to the depth prepass queue range:
+                // Background (< Geometry) is excluded so sky domes never become mask targets;
+                // Transparent and later is excluded as non-solid. Own-aircraft interiors may
+                // use pre-Geometry opaque queues (e.g. 1957).
                 int queue = material.renderQueue;
-                if (queue < (int)RenderQueue.Geometry || queue >= (int)RenderQueue.Transparent)
+                int minQueue = allowPreGeometryQueue ? 0 : (int)RenderQueue.Geometry;
+                if (queue < minQueue || queue >= (int)RenderQueue.Transparent)
                     return false;
 
                 string renderType = material.GetTag("RenderType", false, string.Empty);
-                if (Contains(renderType, "transparent") || Contains(renderType, "overlay"))
+                if (Contains(renderType, "transparent") ||
+                    Contains(renderType, "overlay") ||
+                    (allowPreGeometryQueue && Contains(renderType, "background")))
                     return false;
 
                 string shaderName = material.shader.name ?? string.Empty;

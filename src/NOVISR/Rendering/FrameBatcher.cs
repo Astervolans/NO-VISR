@@ -183,7 +183,7 @@ namespace NOVISR.Rendering
         private readonly List<DirectDraw> _cockpitOverlayDirectDraws = new List<DirectDraw>(16);
         private readonly List<CockpitExtraEntry> _cockpitExtraEntries = new List<CockpitExtraEntry>(64);
         private readonly HashSet<Renderer> _cockpitGlassRenderers = new HashSet<Renderer>();
-        private readonly HashSet<Renderer> _cockpitGroupRenderers = new HashSet<Renderer>();
+        private readonly Dictionary<Renderer, int> _cockpitGroupRenderers = new Dictionary<Renderer, int>();
         private readonly HashSet<Renderer> _seenCockpitExtras = new HashSet<Renderer>();
         private readonly Matrix4x4[] _instanceChunk = new Matrix4x4[InstanceLimit];
         private Unit _cachedCockpitExtraUnit;
@@ -272,6 +272,10 @@ namespace NOVISR.Rendering
         internal int SkinnedCount => _directDraws.Count;
         internal int DrawnPartCount => _partCount;
         internal int CockpitPartCount => _cockpitPartCount;
+        internal int CockpitMainBatchCount => _activeCockpitMainBatches.Count;
+        internal int CockpitMainDirectCount => _cockpitMainDirectDraws.Count;
+        internal int CockpitOverlayBatchCount => _activeCockpitOverlayBatches.Count;
+        internal int CockpitOverlayDirectCount => _cockpitOverlayDirectDraws.Count;
         internal int EntryCount => _entryCount;
         internal int SkippedDisabled => _skipDisabled;
         internal int SkippedInactive => _skipInactive;
@@ -655,6 +659,9 @@ namespace NOVISR.Rendering
 
                 Material[] materials = entry.Renderer != null ? entry.Renderer.sharedMaterials : null;
                 bool isCockpitLayer = entry.LayerBit == (1 << (PhysicsLayers.Cockpit & 31));
+                bool isOverlayShared = !isCockpitLayer &&
+                    entry.LayerBit == (1 << (PhysicsLayers.CockpitAndExternal & 31)) &&
+                    (((Vector3)matrix.GetColumn(3)) - _cameraPos).sqrMagnitude < 49f;
 
                 for (int p = 0; p < entry.Parts.Length; p++)
                 {
@@ -670,6 +677,8 @@ namespace NOVISR.Rendering
                     }
 
                     SubmitCockpitPart(part, matrix, isCockpitLayer);
+                    if (isOverlayShared)
+                        SubmitCockpitPart(part, matrix, isCockpitLayer: true);
                 }
             }
 
@@ -693,11 +702,22 @@ namespace NOVISR.Rendering
                 if (IsDegenerateMatrix(matrix))
                     continue;
 
+                // cockpitCamRender (camMask 0x4008, near=0.01m, far=5m) also renders CockpitAndExternal;
+                // draw nearby CockpitAndExternal geometry in ExecuteCockpitMask too so parts closer than
+                // mainCamera's 0.2m near clip are never cut out of the mask.
+                bool isOverlayShared = !extra.IsCockpitLayer &&
+                    extra.LayerBit == (1 << (PhysicsLayers.CockpitAndExternal & 31)) &&
+                    (((Vector3)matrix.GetColumn(3)) - _cameraPos).sqrMagnitude < 49f;
+
                 for (int p = 0; p < extra.Parts.Length; p++)
                 {
                     SolidPart part = extra.Parts[p];
-                    if (part.Renderer != null)
-                        SubmitCockpitPart(part, matrix, extra.IsCockpitLayer);
+                    if (part.Renderer == null)
+                        continue;
+
+                    SubmitCockpitPart(part, matrix, extra.IsCockpitLayer);
+                    if (isOverlayShared)
+                        SubmitCockpitPart(part, matrix, isCockpitLayer: true);
                 }
             }
         }
@@ -713,7 +733,7 @@ namespace NOVISR.Rendering
             {
                 TargetEntry entry = group.Entries[i];
                 if (entry != null && entry.Renderer != null)
-                    _cockpitGroupRenderers.Add(entry.Renderer);
+                    _cockpitGroupRenderers[entry.Renderer] = entry.Parts != null ? entry.Parts.Length : 0;
             }
 
             Unit unit = group.Unit;
@@ -840,7 +860,7 @@ namespace NOVISR.Rendering
                     for (int i = 0; i < allRenderers.Length; i++)
                     {
                         Renderer r = allRenderers[i];
-                        if (r == null || _seenCockpitExtras.Contains(r) || _cockpitGroupRenderers.Contains(r))
+                        if (r == null || _seenCockpitExtras.Contains(r))
                             continue;
 
                         int layer = r.gameObject.layer;
@@ -868,9 +888,9 @@ namespace NOVISR.Rendering
                     }
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // Scene may be unloading.
+                Log.Warn("VISR cockpit cache scan failed: " + ex);
             }
 
             if (_collectUnitStats && (unit != _lastLoggedCockpitUnit || Time.frameCount - _lastCockpitLogFrame >= 300))
@@ -915,8 +935,7 @@ namespace NOVISR.Rendering
                 }
             }
 
-            if (_cockpitGroupRenderers.Contains(renderer))
-                return;
+            bool hasGroupParts = _cockpitGroupRenderers.TryGetValue(renderer, out int groupPartCount);
 
             if (!(renderer is MeshRenderer) && !(renderer is SkinnedMeshRenderer))
                 return;
@@ -930,6 +949,12 @@ namespace NOVISR.Rendering
 
             SolidPart[] parts = TargetBuilder.BuildOwnAircraftParts(renderer, classifier, forceScreenSolid);
             if (parts == null || parts.Length == 0)
+                return;
+
+            // If this renderer is already in TargetRegistry (groupEntries) with the same solid submeshes,
+            // AddCockpitUnitEntries already submits them; only add extra entries when missing submeshes
+            // (e.g. multi-material meshes with a pre-Geometry cockpit submesh) were uncovered.
+            if (hasGroupParts && parts.Length <= groupPartCount)
                 return;
 
             _cockpitExtraEntries.Add(new CockpitExtraEntry

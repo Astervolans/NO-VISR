@@ -3,6 +3,14 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.41 — 2026-12-07
+
+### Fixed
+- **Fixed pre-Geometry opaque cockpit materials (`renderQueue < 2000`, e.g. `trainer_cockpit` at queue `1957`) being rejected from cockpit occlusion mask**:
+  - Nuclear Option sets opaque `Universal Render Pipeline/Lit` cockpit interior materials (e.g. `cockpit_F`, `canopyframe_F`, `canopyframe_FF`, `dash`) to pre-Geometry render queues (`q=1957` < `RenderQueue.Geometry` `2000`), causing `SolidClassifier.IsSolid` (`queue >= 2000`) to silently skip them in [SolidClassifier](src/NOVISR/Targets/SolidClassifier.cs).
+  - [SolidClassifier.IsOwnAircraftSolid](src/NOVISR/Targets/SolidClassifier.cs) now accepts opaque pre-Geometry render queues (`0 <= queue < Transparent`, excluding transparent/overlay/background tags and glass markers) so solid cockpit housings, canopy frames, and dashboards mask VISR consistently across cockpits.
+  - [FrameBatcher](src/NOVISR/Rendering/FrameBatcher.cs) also submits nearby `PhysicsLayers.CockpitAndExternal` submeshes (`< 7m` from camera) to `ExecuteCockpitMask` (`cockpitRenderer`, `near=0.01m`, `camMask=0x4008`) alongside `RenderCockpitUnitMask` (`mainCamera`, `near=0.20m`) and compares submesh counts against `TargetRegistry` group entries so multi-material meshes with pre-Geometry cockpit submeshes are never clipped or skipped.
+
 ## 0.2.40 — 2026-12-07
 
 ### Fixed
