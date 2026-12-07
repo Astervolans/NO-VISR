@@ -38,6 +38,7 @@ Shader "Hidden/NOVISR/Composite"
         _CenterLimitTanHalfFovY ("Center limit tan half FOV Y", Float) = 1
         _CenterLimitAspect ("Center limit aspect", Float) = 1.7778
 
+        _CockpitMaskActive ("Cockpit mask active", Float) = 0
         _CockpitOpacity ("Cockpit see-through opacity", Float) = 0
         _CockpitMaskYFlip ("Cockpit mask Y flip", Float) = 0
     }
@@ -86,6 +87,7 @@ Shader "Hidden/NOVISR/Composite"
             float _CenterLimitTanHalfFovY;
             float _CenterLimitAspect;
 
+            float _CockpitMaskActive;
             float _CockpitOpacity;
             float _CockpitMaskYFlip;
 
@@ -430,7 +432,7 @@ Shader "Hidden/NOVISR/Composite"
 
                 color += NoiseAt(uv) * (_NoiseEnabled * _NoiseStrength * NOISE_AMPLITUDE);
 
-                if (_CockpitOpacity > 0.001 && _CenterLimitEnabled > 0.5)
+                if (_CockpitMaskActive > 0.5)
                 {
                     float2 cockpitUv = _CockpitMaskYFlip > 0.5 ? float2(uv.x, 1.0 - uv.y) : uv;
                     float cockpit = tex2D(_VisrCockpitMask, cockpitUv).r > 0.5 ? 1.0 : 0.0;

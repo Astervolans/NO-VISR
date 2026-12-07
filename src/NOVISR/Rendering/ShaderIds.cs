@@ -65,6 +65,7 @@ namespace NOVISR.Rendering
         internal static readonly int CenterLimitTanHalfFovY = Shader.PropertyToID("_CenterLimitTanHalfFovY");
         internal static readonly int CenterLimitAspect = Shader.PropertyToID("_CenterLimitAspect");
 
+        internal static readonly int CockpitMaskActive = Shader.PropertyToID("_CockpitMaskActive");
         internal static readonly int CockpitOpacity = Shader.PropertyToID("_CockpitOpacity");
         internal static readonly int CockpitMaskYFlip = Shader.PropertyToID("_CockpitMaskYFlip");
     }

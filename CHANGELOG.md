@@ -3,6 +3,13 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.39 — 2026-12-07
+
+### Fixed
+- **Fixed dimmed VISR brightness in cockpit view when see-through overlay is off**:
+  - Previously, `VisrCompositePass` only deferred to the `cockpitRenderer` URP overlay camera when both `CenterLimitEnabled` and `CenterLimitCockpitOverlay` were `true`; otherwise it ran on `mainCamera` (before stack tonemapping/post-processing and beneath tinted canopy glass), dimming outlines compared to third-person view.
+  - [VisrRenderer](src/NOVISR/Rendering/VisrRenderer.cs) now always executes `_cockpitMaskPass` and defers `_compositePass` to the `cockpitRenderer` overlay camera in cockpit mode (`AfterRenderingPostProcessing`), using `_CockpitMaskActive` in [Composite.shader](unity/Assets/NOVISR/Composite.shader) (`_CockpitOpacity = 0` when see-through is inactive) so solid cockpit parts occlude VISR while canopy glass and exterior views keep identical brightness to third-person view.
+
 ## 0.2.38 — 2026-12-07
 
 ### Fixed
