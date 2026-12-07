@@ -82,6 +82,7 @@ namespace NOVISR
 
             VisrRadialMenu.Cleanup();
             ConfigMenuPatch.Cleanup();
+            HslColorDrawer.Cleanup();
 
             try
             {

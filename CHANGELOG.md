@@ -3,6 +3,13 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.37 — 2026-12-07
+
+### Added & Changed
+- **HSL colour picker**: Added [HslColorDrawer](src/NOVISR/UI/HslColorDrawer.cs) and attached it to every `ConfigEntry<Color>` in [VisrConfig](src/NOVISR/Core/VisrConfig.cs), replacing RGB sliders in BepInEx ConfigurationManager (F1) with Hue (`0-360°`), Saturation (`0-100%`), Lightness (`0-100%`) sliders, gradient bars, swatch preview, and hex input.
+- **Updated default configuration**: Updated [VisrConfig](src/NOVISR/Core/VisrConfig.cs) default values to match the current in-game tuning (`ColorMode = FullColor`, `Width = 0.89`, `Intensity = 0.42`, `NoiseStrength = 1.0`, `CenterLimitAngle = 52.3`, `CenterLimitCockpitOpacity = 0.23`, `HiZOcclusionCulling = false`, `PropMaxDistance = 30000`, `BuildingMaxDistance = 30000`, `MinDetailPixels = 2.5`, `UnitMaxDistance = 40000`, `UnitMinDetailPixels = 2.5`).
+- **Rewritten README**: Added project logo (`docs/assets/logo.jpg`), numbered effect preview placeholders, expected gameplay balance note, expected performance benchmark note, and updated feature/configuration documentation in [README.md](README.md).
+
 ## 0.2.36 — 2026-12-07
 
 ### Changed
