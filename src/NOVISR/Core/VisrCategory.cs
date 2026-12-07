@@ -1,14 +1,8 @@
 namespace NOVISR.Core
 {
     /// <summary>
-    /// Mask channel values. These integers are packed into the single-channel
-    /// R8 mask (value / 255) and MUST stay in sync with the constants in
-    /// <c>unity/Assets/NOVISR/Composite.shader</c>.
-    ///
-    /// The minimal build draws every solid category with the same style, but it
-    /// still needs distinct mask values: an outline is a mask boundary, so two
-    /// objects can only be separated without a depth test when their categories
-    /// differ.
+    /// Mask channel values packed into the single-channel R8 mask (value / 255).
+    /// MUST stay in sync with <c>unity/Assets/NOVISR/Composite.shader</c>.
     /// </summary>
     internal enum VisrCategory : byte
     {
@@ -20,19 +14,18 @@ namespace NOVISR.Core
         BuildingEnemy = 4,
         BuildingNeutral = 5,
 
-        /// <summary>
-        /// Mobile units. Air / sea / ground share one channel per faction; the
-        /// minimal build uses one outline style, so splitting by medium would
-        /// only add batches without changing the look.
-        /// </summary>
-        UnitFriendly = 6,
-        UnitEnemy = 7,
-        UnitNeutral = 8,
+        UnitAirFriendly = 6,
+        UnitAirEnemy = 7,
+        UnitSeaFriendly = 8,
+        UnitSeaEnemy = 9,
+        UnitGroundFriendly = 10,
+        UnitGroundEnemy = 11,
+        UnitNeutral = 12,
 
         /// <summary>Visible water surface. Used for the coastline only; never filled or outlined.</summary>
-        Water = 9,
+        Water = 13,
 
-        Count = 10,
+        Count = 14,
     }
 
     internal static class VisrCategoryExtensions
@@ -49,7 +42,7 @@ namespace NOVISR.Core
 
         internal static bool IsUnit(this VisrCategory category)
         {
-            return category >= VisrCategory.UnitFriendly && category <= VisrCategory.UnitNeutral;
+            return category >= VisrCategory.UnitAirFriendly && category <= VisrCategory.UnitNeutral;
         }
 
         internal static bool IsSolid(this VisrCategory category)

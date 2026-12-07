@@ -8,6 +8,7 @@ Shader "Hidden/NOVISR/Depth"
     Properties
     {
         _MaskValue ("Mask Value", Float) = 0
+        _Cull ("Cull", Float) = 2
     }
 
     SubShader
@@ -19,7 +20,7 @@ Shader "Hidden/NOVISR/Depth"
             Name "NOVISR Depth"
             ZTest LEqual
             ZWrite On
-            Cull Off
+            Cull [_Cull]
             ColorMask R
 
             CGPROGRAM

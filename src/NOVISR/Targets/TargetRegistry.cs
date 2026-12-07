@@ -13,6 +13,12 @@ namespace NOVISR.Targets
     internal sealed class UnitGroup
     {
         internal Unit Unit;
+        internal Transform Transform;
+        internal float BoundRadius;
+        internal bool IsStaticUnit;
+        internal bool CanSubpixelCull;
+        internal Vector3 StaticPosition;
+        internal bool SharesMapOrigin;
         internal TargetEntry[] Entries;
         internal int Signature;
     }
@@ -41,6 +47,7 @@ namespace NOVISR.Targets
         private readonly HashSet<Renderer> _staticRegistered = new HashSet<Renderer>(2048);
         private readonly HashSet<Renderer> _unitRegistered = new HashSet<Renderer>(512);
         private readonly Dictionary<Unit, UnitGroup> _unitGroups = new Dictionary<Unit, UnitGroup>(256);
+        private readonly List<UnitGroup> _unitGroupList = new List<UnitGroup>(256);
         private readonly HashSet<Unit> _seenUnits = new HashSet<Unit>();
         private readonly List<Unit> _removeUnits = new List<Unit>(32);
         private readonly List<Unit> _extraUnits = new List<Unit>(128);
@@ -64,11 +71,20 @@ namespace NOVISR.Targets
         private int _lastSceneRendererCount;
         private int _terrainCount;
         private int _staticCount;
+        private Transform _originAnchor;
+        private Vector3 _originAnchorPos;
+        private bool _sceneryScanned;
+        private readonly List<Unit> _cachedScenery = new List<Unit>(256);
 
         internal WaterSource Water { get; } = new WaterSource();
+        internal SolidClassifier Classifier => _classifier;
+
+        internal Transform OriginAnchor => _originAnchor;
+        internal Vector3 OriginAnchorPosition => _originAnchorPos;
 
         internal IReadOnlyList<TargetEntry> Statics => _statics;
         internal IReadOnlyList<TargetEntry> Units => _units;
+        internal IReadOnlyList<UnitGroup> UnitGroups => _unitGroupList;
 
         internal bool IsRegisteredRenderer(Renderer renderer)
         {
@@ -317,9 +333,10 @@ namespace NOVISR.Targets
             if (maskReadback != null)
             {
                 builder.AppendLine("maskHistogram: " + maskReadback.FormatHistogram());
-                builder.AppendLine("maskBounds: " + maskReadback.FormatBounds(6) + " | " +
-                                   maskReadback.FormatBounds(9) + " | " +
-                                   maskReadback.FormatBounds(1));
+                builder.AppendLine("maskBounds: " + maskReadback.FormatBounds((int)VisrCategory.UnitAirFriendly) + " | " +
+                                   maskReadback.FormatBounds((int)VisrCategory.UnitSeaFriendly) + " | " +
+                                   maskReadback.FormatBounds((int)VisrCategory.Water) + " | " +
+                                   maskReadback.FormatBounds((int)VisrCategory.Terrain));
             }
 
             builder.AppendLine("columns: d=distance(m) type 'name' cat=category dis=disabled act=activeInHierarchy valid=registry-valid reg=registered entries=entries parts=solid submeshes act=active entries en=enabled entries frustum=in-frustum entries forceOff=forceRenderingOff entries batched=parts sent to mask batch layer=layer in camera mask cockpit=hidden as cockpit self screen=unit centre on screen uv=viewport position lod=groups/levels/registered levels/enabled levels unreg=solid unregistered renderers mask=(max sample at part centres, flipped uv)");
@@ -893,6 +910,10 @@ namespace NOVISR.Targets
             _lodGroupCache.Clear();
             _terrainCount = 0;
             _staticCount = 0;
+            _originAnchor = null;
+            _originAnchorPos = Vector3.zero;
+            _sceneryScanned = false;
+            _cachedScenery.Clear();
 
             if (map == null)
             {
@@ -1015,9 +1036,38 @@ namespace NOVISR.Targets
                 }
 
                 if (isTerrain)
+                {
                     _terrainCount++;
+                    if (_originAnchor == null && entry.Transform != null)
+                    {
+                        _originAnchor = entry.Transform;
+                        _originAnchorPos = entry.Transform.position;
+                    }
+                }
                 else
+                {
                     _staticCount++;
+                }
+            }
+
+            if (_originAnchor != null)
+            {
+                Transform anchorRoot = _originAnchor.root;
+                for (int i = 0; i < _statics.Count; i++)
+                {
+                    TargetEntry entry = _statics[i];
+                    if (entry != null && entry.Transform != null && entry.Transform.root == anchorRoot)
+                    {
+                        entry.SharesMapOrigin = true;
+                        LodGroupInfo lodInfo = entry.Lod.Info;
+                        if (lodInfo != null && !lodInfo.HasStaticRefPoint && lodInfo.Transform != null &&
+                            lodInfo.Transform.root == anchorRoot)
+                        {
+                            lodInfo.StaticRefPoint = lodInfo.Transform.TransformPoint(lodInfo.LocalReferencePoint);
+                            lodInfo.HasStaticRefPoint = true;
+                        }
+                    }
+                }
             }
 
             _staticCandidates.Clear();
@@ -1343,7 +1393,7 @@ namespace NOVISR.Targets
                     Vector3 absScale = new Vector3(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z));
                     boundingRadius = Vector3.Scale(meshBounds.extents, absScale).magnitude;
 
-                    if (ownerUnit == null)
+                    if (ownerUnit == null && isTerrainSurface)
                     {
                         hasStaticCenter = true;
                         staticCenter = tf.TransformPoint(localCenter);
@@ -1355,7 +1405,7 @@ namespace NOVISR.Targets
                 }
             }
 
-            if (useLiveBounds && ownerUnit == null && renderer.enabled && renderer.gameObject.activeInHierarchy)
+            if (useLiveBounds && ownerUnit == null && isTerrainSurface && renderer.enabled && renderer.gameObject.activeInHierarchy)
             {
                 Bounds b = renderer.bounds;
                 if (b.extents.sqrMagnitude > 0.0001f)
@@ -1367,10 +1417,16 @@ namespace NOVISR.Targets
                 }
             }
 
+            Matrix4x4 staticMatrix = Matrix4x4.identity;
+            bool hasStaticMatrix = ownerUnit == null && isTerrainSurface;
+            if (hasStaticMatrix)
+                staticMatrix = tf.localToWorldMatrix;
+
             LodBinding lod = ResolveLodBinding(renderer, out bool hasLodGroup);
             return new TargetEntry
             {
                 Renderer = renderer,
+                GameObject = renderer.gameObject,
                 Transform = tf,
                 LayerBit = 1 << renderer.gameObject.layer,
                 Category = category,
@@ -1380,6 +1436,8 @@ namespace NOVISR.Targets
                 StaticCenter = staticCenter,
                 HasStaticCenter = hasStaticCenter,
                 UseLiveBounds = useLiveBounds,
+                StaticMatrix = staticMatrix,
+                HasStaticMatrix = hasStaticMatrix,
                 GroupRadius = groupRadius,
                 Lod = lod,
                 HasUnboundLodGroup = hasLodGroup && lod.Info == null,
@@ -1422,9 +1480,13 @@ namespace NOVISR.Targets
                 }
             }
 
-            return mask != 0u
-                ? new LodBinding { Info = info, LodMask = mask }
-                : default;
+            if (mask != 0u)
+            {
+                info.RegisteredLodMask |= mask;
+                return new LodBinding { Info = info, LodMask = mask };
+            }
+
+            return default;
         }
 
         private static LodGroupInfo BuildLodGroupInfo(LODGroup group)
@@ -1463,6 +1525,8 @@ namespace NOVISR.Targets
             _airbaseStructures.Clear();
             _terrainCount = 0;
             _staticCount = 0;
+            _originAnchor = null;
+            _originAnchorPos = Vector3.zero;
         }
 
         private void RefreshAirbases()
@@ -1621,8 +1685,10 @@ namespace NOVISR.Targets
 
             _units.Clear();
             _unitRegistered.Clear();
+            _unitGroupList.Clear();
             foreach (UnitGroup group in _unitGroups.Values)
             {
+                _unitGroupList.Add(group);
                 for (int i = 0; i < group.Entries.Length; i++)
                 {
                     TargetEntry entry = group.Entries[i];
@@ -1683,11 +1749,23 @@ namespace NOVISR.Targets
                         _extraUnits.Add(buildings[i]);
                 }
 
-                Scenery[] scenery = UnityEngine.Object.FindObjectsOfType<Scenery>(true);
-                for (int i = 0; i < scenery.Length; i++)
+                if (!_sceneryScanned)
                 {
-                    if (scenery[i] != null)
-                        _extraUnits.Add(scenery[i]);
+                    _sceneryScanned = true;
+                    _cachedScenery.Clear();
+                    Scenery[] scenery = UnityEngine.Object.FindObjectsOfType<Scenery>(true);
+                    for (int i = 0; i < scenery.Length; i++)
+                    {
+                        if (scenery[i] != null)
+                            _cachedScenery.Add(scenery[i]);
+                    }
+                }
+
+                for (int i = 0; i < _cachedScenery.Count; i++)
+                {
+                    Unit unit = _cachedScenery[i];
+                    if (unit != null)
+                        _extraUnits.Add(unit);
                 }
 
                 Container[] containers = UnityEngine.Object.FindObjectsOfType<Container>(true);
@@ -1742,10 +1820,24 @@ namespace NOVISR.Targets
                 return true;
             }
 
-            if (unit is Aircraft || unit is Missile || unit is Ship || unit is GroundVehicle)
+            if (unit is Aircraft || unit is Missile)
             {
                 category = FactionResolver.Resolve(unit, _localFaction, _airbases,
-                    VisrCategory.UnitFriendly, VisrCategory.UnitEnemy, VisrCategory.UnitNeutral);
+                    VisrCategory.UnitAirFriendly, VisrCategory.UnitAirEnemy, VisrCategory.UnitNeutral);
+                return true;
+            }
+
+            if (unit is Ship)
+            {
+                category = FactionResolver.Resolve(unit, _localFaction, _airbases,
+                    VisrCategory.UnitSeaFriendly, VisrCategory.UnitSeaEnemy, VisrCategory.UnitNeutral);
+                return true;
+            }
+
+            if (unit is GroundVehicle)
+            {
+                category = FactionResolver.Resolve(unit, _localFaction, _airbases,
+                    VisrCategory.UnitGroundFriendly, VisrCategory.UnitGroundEnemy, VisrCategory.UnitNeutral);
                 return true;
             }
 
@@ -1859,9 +1951,71 @@ namespace NOVISR.Targets
                     entries.Add(entry);
             }
 
+            Transform unitTransform = unit.transform;
+            Vector3 unitPos = unitTransform != null ? unitTransform.position : Vector3.zero;
+            float boundRadius = groupRadius * 1.05f;
+            for (int i = 0; i < entries.Count; i++)
+            {
+                TargetEntry e = entries[i];
+                if (e.BoundingRadius > 0.0001f && e.Transform != null)
+                {
+                    Vector3 partCenter = e.Transform.TransformPoint(e.LocalCenter);
+                    boundRadius = Mathf.Max(boundRadius, (partCenter - unitPos).magnitude + e.BoundingRadius * 1.1f);
+                }
+                else if (e.Renderer != null)
+                {
+                    Bounds b = e.Renderer.bounds;
+                    if (b.extents.sqrMagnitude > 0.0001f)
+                    {
+                        boundRadius = Mathf.Max(boundRadius, (b.center - unitPos).magnitude + b.extents.magnitude * 1.1f);
+                    }
+                    else if (e.Transform != null)
+                    {
+                        float est = EstimateExtentMagnitude(e.Renderer);
+                        boundRadius = Mathf.Max(boundRadius, (e.Transform.position - unitPos).magnitude + est * 1.15f);
+                    }
+                }
+            }
+
+            if (boundRadius <= 0.0001f)
+                boundRadius = 1f;
+
+            bool isStaticUnit = unit is Building || unit is Scenery;
+            bool canSubpixelCull = unit is Scenery;
+            bool sharesMapOrigin = isStaticUnit && _originAnchor != null && unitTransform != null &&
+                                   unitTransform.root == _originAnchor.root;
+            Vector3 staticPos = unitPos;
+            Vector3 anchorDelta = Vector3.zero;
+            if (sharesMapOrigin)
+            {
+                anchorDelta = _originAnchor.position - _originAnchorPos;
+                staticPos -= anchorDelta;
+            }
+
+            if (isStaticUnit && _originAnchor != null)
+            {
+                Transform anchorRoot = _originAnchor.root;
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    LodGroupInfo lodInfo = entries[i].Lod.Info;
+                    if (lodInfo != null && !lodInfo.HasStaticRefPoint && lodInfo.Transform != null &&
+                        lodInfo.Transform.root == anchorRoot)
+                    {
+                        lodInfo.StaticRefPoint = lodInfo.Transform.TransformPoint(lodInfo.LocalReferencePoint) - anchorDelta;
+                        lodInfo.HasStaticRefPoint = true;
+                    }
+                }
+            }
+
             return new UnitGroup
             {
                 Unit = unit,
+                Transform = unitTransform,
+                BoundRadius = boundRadius,
+                IsStaticUnit = isStaticUnit,
+                CanSubpixelCull = canSubpixelCull,
+                StaticPosition = staticPos,
+                SharesMapOrigin = sharesMapOrigin,
                 Entries = entries.ToArray(),
                 Signature = ComputeUnitSignature(unit),
             };
@@ -1870,6 +2024,12 @@ namespace NOVISR.Targets
         private void RebuildUnit(Unit unit, UnitGroup group, VisrCategory category)
         {
             UnitGroup rebuilt = BuildUnitGroup(unit, category);
+            group.Transform = rebuilt.Transform;
+            group.BoundRadius = rebuilt.BoundRadius;
+            group.IsStaticUnit = rebuilt.IsStaticUnit;
+            group.CanSubpixelCull = rebuilt.CanSubpixelCull;
+            group.StaticPosition = rebuilt.StaticPosition;
+            group.SharesMapOrigin = rebuilt.SharesMapOrigin;
             group.Entries = rebuilt.Entries;
             group.Signature = rebuilt.Signature;
         }
@@ -2058,6 +2218,7 @@ namespace NOVISR.Targets
         private void ClearUnits()
         {
             _unitGroups.Clear();
+            _unitGroupList.Clear();
             _units.Clear();
             _unitRegistered.Clear();
             _extraUnits.Clear();

@@ -16,9 +16,11 @@ namespace NOVISR.Editor
         private static readonly string[] ShaderAssets =
         {
             "Assets/NOVISR/Depth.shader",
+            "Assets/NOVISR/DepthIndirect.shader",
             "Assets/NOVISR/Mask.shader",
             "Assets/NOVISR/Composite.shader",
             "Assets/NOVISR/Probe.shader",
+            "Assets/NOVISR/HiZCulling.compute",
         };
 
         public static void Build()

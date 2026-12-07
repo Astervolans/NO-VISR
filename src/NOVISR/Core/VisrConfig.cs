@@ -3,53 +3,95 @@ using UnityEngine;
 
 namespace NOVISR.Core
 {
+    internal enum VisrColorMode
+    {
+        Monochrome = 0,
+        FullColor = 1,
+    }
+
     /// <summary>
-    /// Minimal user-facing settings.
-    ///
-    /// The renderer itself uses one unified outline style (terrain edges,
-    /// coastlines and unit/building silhouettes all share it) and exactly two
-    /// fills: object fill and sky fill. Everything else is fixed in code.
-    ///
-    /// The two optional extras on top of the basic overlay are:
-    ///  - a night-vision style animated grain;
-    ///  - a view-centre angular limit for the whole overlay.
+    /// Hierarchical user-facing settings supporting both Monochrome (unified
+    /// outline) and FullColor (per-faction / per-unit-type) modes, plus effects,
+    /// cockpit see-through overlay and performance culling budgets.
     /// </summary>
     internal sealed class VisrConfig
     {
+        // Recognized by BepInEx.ConfigurationManager via reflection for ordering.
+        private sealed class OrderTag
+        {
+            public int Order;
+        }
+
+        private static ConfigDescription Desc(string text, int order, AcceptableValueBase range = null)
+        {
+            return new ConfigDescription(text, range, new OrderTag { Order = order });
+        }
+
         // ------------------------------------------------------------------
         // 1. General
         // ------------------------------------------------------------------
         internal readonly ConfigEntry<bool> Enabled;
         internal readonly ConfigEntry<bool> StartEnabled;
-        internal readonly ConfigEntry<KeyboardShortcut> ToggleKey;
         internal readonly ConfigEntry<bool> ShowHud;
+        internal readonly ConfigEntry<VisrColorMode> ColorMode;
 
         // ------------------------------------------------------------------
-        // 2. Outline (unified: terrain edges, coastlines, units, buildings)
+        // 2. Shared Style
         // ------------------------------------------------------------------
-        internal readonly ConfigEntry<Color> OutlineColor;
         internal readonly ConfigEntry<float> OutlineWidth;
         internal readonly ConfigEntry<float> OutlineIntensity;
 
         // ------------------------------------------------------------------
-        // 3. Fill (only two fills exist: solid objects and sky)
+        // 3. Monochrome
         // ------------------------------------------------------------------
+        internal readonly ConfigEntry<Color> OutlineColor;
         internal readonly ConfigEntry<Color> ObjectFillColor;
         internal readonly ConfigEntry<float> ObjectFillStrength;
         internal readonly ConfigEntry<Color> SkyFillColor;
         internal readonly ConfigEntry<float> SkyFillStrength;
 
         // ------------------------------------------------------------------
-        // 4. Noise (night-vision style grain)
+        // 4. Full Color - Environment
+        // ------------------------------------------------------------------
+        internal readonly ConfigEntry<Color> TerrainOutline;
+        internal readonly ConfigEntry<Color> TerrainFill;
+        internal readonly ConfigEntry<float> TerrainFillStrength;
+        internal readonly ConfigEntry<Color> StaticOutline;
+        internal readonly ConfigEntry<Color> StaticFill;
+        internal readonly ConfigEntry<Color> CoastOutline;
+        internal readonly ConfigEntry<Color> FullSkyFill;
+        internal readonly ConfigEntry<float> FullSkyFillStrength;
+
+        // ------------------------------------------------------------------
+        // 4. Full Color - Units (Friendly / Enemy / Neutral)
+        // ------------------------------------------------------------------
+        internal readonly ConfigEntry<Color> FriendlyUnitOutline;
+        internal readonly ConfigEntry<Color> FriendlyUnitFill;
+        internal readonly ConfigEntry<Color> EnemyUnitOutline;
+        internal readonly ConfigEntry<Color> EnemyUnitFill;
+        internal readonly ConfigEntry<Color> NeutralUnitOutline;
+        internal readonly ConfigEntry<Color> NeutralUnitFill;
+        internal readonly ConfigEntry<float> UnitFillStrength;
+
+        // ------------------------------------------------------------------
+        // 5. Effects
         // ------------------------------------------------------------------
         internal readonly ConfigEntry<bool> NoiseEnabled;
         internal readonly ConfigEntry<float> NoiseStrength;
-
-        // ------------------------------------------------------------------
-        // 5. Center limit (view-centre cone for the whole overlay)
-        // ------------------------------------------------------------------
         internal readonly ConfigEntry<bool> CenterLimitEnabled;
         internal readonly ConfigEntry<float> CenterLimitAngle;
+        internal readonly ConfigEntry<bool> CenterLimitCockpitOverlay;
+        internal readonly ConfigEntry<float> CenterLimitCockpitOpacity;
+
+        // ------------------------------------------------------------------
+        // 6. Performance
+        // ------------------------------------------------------------------
+        internal readonly ConfigEntry<bool> HiZOcclusionCulling;
+        internal readonly ConfigEntry<float> PropMaxDistance;
+        internal readonly ConfigEntry<float> BuildingMaxDistance;
+        internal readonly ConfigEntry<float> MinDetailPixels;
+        internal readonly ConfigEntry<float> UnitMaxDistance;
+        internal readonly ConfigEntry<float> UnitMinDetailPixels;
 
         // ------------------------------------------------------------------
         // 99. Debug
@@ -57,65 +99,127 @@ namespace NOVISR.Core
         internal readonly ConfigEntry<bool> MaskDebug;
         internal readonly ConfigEntry<bool> MaskAll;
         internal readonly ConfigEntry<bool> ForceUnits;
+        internal readonly ConfigEntry<bool> ExperimentalConeCulling;
         internal readonly ConfigEntry<KeyboardShortcut> ExportUnitsKey;
 
         internal VisrConfig(ConfigFile file)
         {
             // -- 1. General ------------------------------------------------
             Enabled = file.Bind("1. General", "Enabled", true,
-                "Master switch for the whole VISR overlay. Turning this off costs nothing.");
+                Desc("Master switch for the whole VISR overlay. Turning this off costs nothing.", 100));
             StartEnabled = file.Bind("1. General", "StartEnabled", false,
-                "Start with VISR already active when a mission loads.");
-            ToggleKey = file.Bind("1. General", "ToggleKey", new KeyboardShortcut(KeyCode.V),
-                "Keyboard shortcut that toggles VISR. The radial menu also has a VISR entry.");
+                Desc("Start with VISR already active when a mission loads.", 90));
             ShowHud = file.Bind("1. General", "ShowHud", true,
-                "Show the small VISR indicator in the top-left corner while VISR is active.");
+                Desc("Show the small VISR indicator in the top-left corner while VISR is active.", 70));
+            ColorMode = file.Bind("1. General", "ColorMode", VisrColorMode.Monochrome,
+                Desc("Monochrome = unified outline/fill (uses 3. Monochrome). FullColor = faction colours (uses 4. Full Color - *).", 60));
 
-            // -- 2. Outline ------------------------------------------------
-            OutlineColor = file.Bind("2. Outline", "Color", new Color(0.30f, 0.90f, 1.00f, 1f),
-                "One colour for every outline: terrain edges, coastlines and unit/building silhouettes.");
-            OutlineWidth = file.Bind("2. Outline", "Width", 1.5f,
-                new ConfigDescription("Outline radius in screen pixels. The drawn line is roughly twice this wide.",
+            // -- 2. Shared Style -------------------------------------------
+            OutlineWidth = file.Bind("2. Shared Style", "Width", 1.5f,
+                Desc("Outline radius in screen pixels (shared by both Monochrome and FullColor).", 100,
                     new AcceptableValueRange<float>(0.5f, 6f)));
-            OutlineIntensity = file.Bind("2. Outline", "Intensity", 1.1f,
-                new ConfigDescription("Brightness multiplier for every outline.",
+            OutlineIntensity = file.Bind("2. Shared Style", "Intensity", 1.1f,
+                Desc("Brightness multiplier for every outline (shared by both Monochrome and FullColor).", 90,
                     new AcceptableValueRange<float>(0f, 5f)));
 
-            // -- 3. Fill ---------------------------------------------------
-            ObjectFillColor = file.Bind("3. Fill", "ObjectColor", new Color(0.06f, 0.28f, 0.45f, 1f),
-                "Interior fill colour for every solid object (terrain, buildings and units).");
-            ObjectFillStrength = file.Bind("3. Fill", "ObjectStrength", 0.18f,
-                new ConfigDescription("Interior fill strength for solid objects.",
+            // -- 3. Monochrome ---------------------------------------------
+            OutlineColor = file.Bind("3. Monochrome", "OutlineColor", new Color(0.30f, 0.90f, 1.00f, 1f),
+                Desc("Unified outline colour used when ColorMode = Monochrome.", 100));
+            ObjectFillColor = file.Bind("3. Monochrome", "ObjectColor", new Color(0.06f, 0.28f, 0.45f, 1f),
+                Desc("Interior fill colour for terrain, buildings and units in Monochrome mode.", 90));
+            ObjectFillStrength = file.Bind("3. Monochrome", "ObjectStrength", 0.18f,
+                Desc("Interior fill strength for solid objects in Monochrome mode.", 80,
                     new AcceptableValueRange<float>(0f, 1f)));
-            SkyFillColor = file.Bind("3. Fill", "SkyColor", new Color(0.05f, 0.16f, 0.52f, 1f),
-                "Fill colour for pixels where there is no opaque geometry.");
-            SkyFillStrength = file.Bind("3. Fill", "SkyStrength", 0.16f,
-                new ConfigDescription("Sky fill strength.",
-                    new AcceptableValueRange<float>(0f, 1f)));
-
-            // -- 4. Noise --------------------------------------------------
-            NoiseEnabled = file.Bind("4. Noise", "Enabled", false,
-                "Add animated night-vision style grain to the VISR overlay.");
-            NoiseStrength = file.Bind("4. Noise", "Strength", 0.35f,
-                new ConfigDescription("Grain strength (0 = invisible, 1 = maximum).",
+            SkyFillColor = file.Bind("3. Monochrome", "SkyColor", new Color(0.05f, 0.16f, 0.52f, 1f),
+                Desc("Sky fill colour in Monochrome mode.", 70));
+            SkyFillStrength = file.Bind("3. Monochrome", "SkyStrength", 0.16f,
+                Desc("Sky fill strength in Monochrome mode.", 60,
                     new AcceptableValueRange<float>(0f, 1f)));
 
-            // -- 5. Center limit ------------------------------------------
-            CenterLimitEnabled = file.Bind("5. Center limit", "Enabled", false,
-                "Limit the whole VISR overlay to a cone around the centre of the view.");
-            CenterLimitAngle = file.Bind("5. Center limit", "Angle", 90f,
-                new ConfigDescription("Full angular width of the overlay cone in degrees: 90 keeps the centre ±45°. 180 = the whole view.",
+            // -- 4. Full Color - Environment -------------------------------
+            TerrainOutline = file.Bind("4. Full Color - Environment", "TerrainOutline", new Color(0.40f, 1.00f, 0.60f, 1f),
+                Desc("Terrain horizon/ridge outline colour in FullColor mode.", 100));
+            TerrainFill = file.Bind("4. Full Color - Environment", "TerrainFill", new Color(0.18f, 0.75f, 0.38f, 1f),
+                Desc("Terrain interior fill colour in FullColor mode.", 90));
+            TerrainFillStrength = file.Bind("4. Full Color - Environment", "TerrainFillStrength", 0.12f,
+                Desc("Terrain/static fill strength in FullColor mode.", 80,
+                    new AcceptableValueRange<float>(0f, 1f)));
+            StaticOutline = file.Bind("4. Full Color - Environment", "StaticOutline", new Color(0.65f, 0.90f, 0.65f, 1f),
+                Desc("Static map props outline colour in FullColor mode.", 70));
+            StaticFill = file.Bind("4. Full Color - Environment", "StaticFill", new Color(0.18f, 0.55f, 0.35f, 1f),
+                Desc("Static map props fill colour in FullColor mode.", 60));
+            CoastOutline = file.Bind("4. Full Color - Environment", "CoastOutline", new Color(0.35f, 0.85f, 1.00f, 1f),
+                Desc("Coastline outline colour in FullColor mode.", 50));
+            FullSkyFill = file.Bind("4. Full Color - Environment", "SkyFill", new Color(0.08f, 0.22f, 0.50f, 1f),
+                Desc("Sky fill colour in FullColor mode.", 40));
+            FullSkyFillStrength = file.Bind("4. Full Color - Environment", "SkyFillStrength", 0.12f,
+                Desc("Sky fill strength in FullColor mode.", 30,
+                    new AcceptableValueRange<float>(0f, 1f)));
+
+            // -- 4. Full Color - Units (Friendly / Enemy / Neutral) --------
+            FriendlyUnitOutline = file.Bind("4. Full Color - Units", "FriendlyOutline", new Color(0.25f, 0.85f, 1.00f, 1f),
+                Desc("Friendly unit & building outline colour in FullColor mode.", 100));
+            FriendlyUnitFill = file.Bind("4. Full Color - Units", "FriendlyFill", new Color(0.08f, 0.30f, 0.50f, 1f),
+                Desc("Friendly unit & building fill colour in FullColor mode.", 90));
+            EnemyUnitOutline = file.Bind("4. Full Color - Units", "EnemyOutline", new Color(1.00f, 0.30f, 0.18f, 1f),
+                Desc("Enemy unit & building outline colour in FullColor mode.", 80));
+            EnemyUnitFill = file.Bind("4. Full Color - Units", "EnemyFill", new Color(0.45f, 0.10f, 0.05f, 1f),
+                Desc("Enemy unit & building fill colour in FullColor mode.", 70));
+            NeutralUnitOutline = file.Bind("4. Full Color - Units", "NeutralOutline", new Color(0.85f, 0.85f, 0.85f, 1f),
+                Desc("Neutral unit & building outline colour in FullColor mode.", 60));
+            NeutralUnitFill = file.Bind("4. Full Color - Units", "NeutralFill", new Color(0.30f, 0.30f, 0.30f, 1f),
+                Desc("Neutral unit & building fill colour in FullColor mode.", 50));
+            UnitFillStrength = file.Bind("4. Full Color - Units", "FillStrength", 0.14f,
+                Desc("Unit & building fill strength in FullColor mode.", 40,
+                    new AcceptableValueRange<float>(0f, 1f)));
+
+            // -- 5. Effects ------------------------------------------------
+            NoiseEnabled = file.Bind("5. Effects", "NoiseEnabled", false,
+                Desc("Add animated night-vision style grain to the VISR overlay.", 100));
+            NoiseStrength = file.Bind("5. Effects", "NoiseStrength", 0.35f,
+                Desc("Grain strength (0 = invisible, 1 = maximum).", 90,
+                    new AcceptableValueRange<float>(0f, 1f)));
+            CenterLimitEnabled = file.Bind("5. Effects", "CenterLimitEnabled", false,
+                Desc("Limit VISR to a cone around the view centre.", 80));
+            CenterLimitAngle = file.Bind("5. Effects", "CenterLimitAngle", 90f,
+                Desc("Full angular width of the overlay cone in degrees (90 = ±45°, 180 = full screen).", 70,
                     new AcceptableValueRange<float>(10f, 180f)));
+            CenterLimitCockpitOverlay = file.Bind("5. Effects", "CenterLimitCockpitOverlay", true,
+                Desc("When CenterLimit is active in cockpit view, overlay VISR over all opaque (non-glass) parts of your own aircraft (F-35 see-through effect).", 60));
+            CenterLimitCockpitOpacity = file.Bind("5. Effects", "CenterLimitCockpitOpacity", 0.70f,
+                Desc("Opacity of the VISR see-through overlay over own-aircraft opaque parts (0.70 = 70% VISR / 30% aircraft).", 50,
+                    new AcceptableValueRange<float>(0f, 1f)));
 
-            // -- 99. Debug ------------------------------------------------
+            // -- 6. Performance --------------------------------------------
+            HiZOcclusionCulling = file.Bind("6. Performance", "HiZOcclusionCulling", true,
+                Desc("Use GPU Hi-Z occlusion culling to skip distant geometry hidden behind terrain and near buildings.", 120));
+            PropMaxDistance = file.Bind("6. Performance", "PropMaxDistance", 12000f,
+                Desc("Maximum distance (metres) for non-airbase static props. 0 = unlimited (no distance cull).", 100,
+                    new AcceptableValueRange<float>(0f, 50000f)));
+            BuildingMaxDistance = file.Bind("6. Performance", "BuildingMaxDistance", 22000f,
+                Desc("Maximum distance (metres) for buildings and scenery. Terrain, aircraft, ships and missiles are unaffected. 0 = unlimited (no distance cull).", 90,
+                    new AcceptableValueRange<float>(0f, 50000f)));
+            MinDetailPixels = file.Bind("6. Performance", "MinDetailPixels", 1.2f,
+                Desc("Minimum projected radius (pixels) for static clutter props and scenery (units and buildings are unaffected). 0 = disable pixel culling.", 80,
+                    new AcceptableValueRange<float>(0f, 6f)));
+            UnitMaxDistance = file.Bind("6. Performance", "UnitMaxDistance", 0f,
+                Desc("Maximum distance (metres) for mobile units (aircraft, vehicles, ships). 0 = unlimited.", 75,
+                    new AcceptableValueRange<float>(0f, 100000f)));
+            UnitMinDetailPixels = file.Bind("6. Performance", "UnitMinDetailPixels", 0f,
+                Desc("Minimum projected radius (pixels) for mobile units and buildings. 0 = disable pixel culling.", 70,
+                    new AcceptableValueRange<float>(0f, 6f)));
+
+            // -- 99. Debug -------------------------------------------------
             MaskDebug = file.Bind("99. Debug", "MaskDebug", false,
-                "Overlay a colour-coded view of the VISR mask on the scene. Requires VISR to be active; noise and the centre limit are ignored while debugging.");
+                Desc("Overlay a colour-coded view of the VISR mask on the scene. Requires VISR to be active.", 100));
             MaskAll = file.Bind("99. Debug", "MaskAll", false,
-                "Diagnostic: draw every registered target into the mask, ignoring the camera frustum and LOD selection. Requires MaskDebug. If an object appears only with this on, it is registered but outside the tested view volume.");
-            ExportUnitsKey = file.Bind("99. Debug", "ExportUnitsKey", new KeyboardShortcut(KeyCode.F8),
-                "Write a complete unit dump (nearest first) to the plugin folder. Also available as a button in the mask-debug overlay.");
+                Desc("Diagnostic: ignore frustum, LOD, distance and cone culling.", 90));
             ForceUnits = file.Bind("99. Debug", "ForceUnits", false,
-                "Diagnostic: redraw every unit-owned batch into the mask with ZTest Always. If the ship appears only with this on, the depth test is rejecting it; if it appears at the wrong place, the cached transform/mesh is stale.");
+                Desc("Diagnostic: redraw every unit-owned batch into the mask with ZTest Always.", 80));
+            ExperimentalConeCulling = file.Bind("99. Debug", "ExperimentalConeCulling", false,
+                Desc("Experimental: cull geometry outside the CenterLimit cone on CPU. Disabled by default because close, large or animated objects can pop.", 75));
+            ExportUnitsKey = file.Bind("99. Debug", "ExportUnitsKey", new KeyboardShortcut(KeyCode.F8),
+                Desc("Write a complete unit dump (nearest first) to the plugin folder.", 70));
         }
     }
 }

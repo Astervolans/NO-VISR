@@ -6,6 +6,7 @@ Shader "Hidden/NOVISR/Probe"
     Properties
     {
         _MaskValue ("Mask Value", Float) = 0
+        _Cull ("Cull", Float) = 0
     }
 
     SubShader
@@ -17,7 +18,7 @@ Shader "Hidden/NOVISR/Probe"
             Name "NOVISR Probe"
             ZTest Always
             ZWrite Off
-            Cull Off
+            Cull [_Cull]
             Blend Off
             ColorMask R
 

@@ -1,8 +1,7 @@
 Shader "Hidden/NOVISR/Mask"
 {
-    // Water-only mask fill. The water surface is drawn BEFORE the solid MRT pass
-    // and never writes depth: solids are always allowed to overwrite water, so a
-    // ship can never disappear behind the ocean plane because of a depth tie.
+    // Water-only mask fill. Drawn after solids with ZTest LEqual and ZWrite Off
+    // so it covers the seabed without occluding the subsequent water-depth pass.
     Properties
     {
         _MaskValue ("Mask Value", Float) = 0
@@ -16,7 +15,7 @@ Shader "Hidden/NOVISR/Mask"
         {
             Name "NOVISR Mask"
             ZTest LEqual
-            ZWrite On
+            ZWrite Off
             Cull Off
             Blend Off
             ColorMask R

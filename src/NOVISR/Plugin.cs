@@ -22,6 +22,7 @@ namespace NOVISR
         internal static VisrState State { get; private set; }
         internal static TargetRegistry Registry { get; private set; }
         internal static VisrRenderer Renderer { get; private set; }
+        internal static Harmony HarmonyInstance { get; private set; }
 
         private Harmony _harmony;
 
@@ -36,9 +37,11 @@ namespace NOVISR
             Renderer = new VisrRenderer(Settings, State, Registry);
 
             _harmony = new Harmony(VisrInfo.Guid);
+            HarmonyInstance = _harmony;
             try
             {
                 _harmony.PatchAll(typeof(Plugin).Assembly);
+                ConfigMenuPatch.TryInstall(_harmony);
                 Log.Always("Harmony patches installed.");
             }
             catch (Exception e)
@@ -78,6 +81,7 @@ namespace NOVISR
             Registry = null;
 
             VisrRadialMenu.Cleanup();
+            ConfigMenuPatch.Cleanup();
 
             try
             {
@@ -89,6 +93,7 @@ namespace NOVISR
             }
 
             _harmony = null;
+            HarmonyInstance = null;
             State = null;
             Settings = null;
             Instance = null;

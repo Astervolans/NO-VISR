@@ -8,13 +8,19 @@ namespace NOVISR.Targets
     {
         internal Renderer Renderer;
         internal Mesh Mesh;      // null for skinned and static-batched meshes (drawn via DrawRenderer)
+        internal int MeshId;
         internal int Submesh;
+        internal int SubmeshCount;
+        internal bool DoubleSided;
 
-        internal SolidPart(Renderer renderer, Mesh mesh, int submesh)
+        internal SolidPart(Renderer renderer, Mesh mesh, int meshId, int submesh, int submeshCount, bool doubleSided)
         {
             Renderer = renderer;
             Mesh = mesh;
+            MeshId = meshId;
             Submesh = submesh;
+            SubmeshCount = submeshCount;
+            DoubleSided = doubleSided;
         }
     }
 
@@ -27,13 +33,15 @@ namespace NOVISR.Targets
         internal LODGroup Group;
         internal Transform Transform;
         internal Vector3 LocalReferencePoint;
+        internal Vector3 StaticRefPoint;
+        internal bool HasStaticRefPoint;
         internal float BaseSize;
         internal float[] TransitionHeights;
         internal Renderer[][] LodRenderers;
+        internal uint RegisteredLodMask;
 
         internal int LastFrame = -1;
-        internal int CachedRawLod;
-        internal int CachedFallbackLod;
+        internal int CachedSelectedLod;
     }
 
     /// <summary>Links a renderer to all LOD slots in its controlling LODGroup.</summary>
@@ -50,6 +58,7 @@ namespace NOVISR.Targets
     internal sealed class TargetEntry
     {
         internal Renderer Renderer;
+        internal GameObject GameObject;
         internal Transform Transform;
         internal int LayerBit;
         internal VisrCategory Category;
@@ -64,6 +73,9 @@ namespace NOVISR.Targets
         internal Vector3 StaticCenter;
         internal bool HasStaticCenter;
         internal bool UseLiveBounds;
+        internal Matrix4x4 StaticMatrix;
+        internal bool HasStaticMatrix;
+        internal bool SharesMapOrigin;
 
         /// <summary>
         /// Effective bounding radius of the owning unit or static structure, used so

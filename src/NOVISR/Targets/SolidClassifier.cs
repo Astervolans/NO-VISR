@@ -34,6 +34,16 @@ namespace NOVISR.Targets
             "heatdistort", "afterburner", "exhaust", "plume", "flame",
         };
 
+        private static readonly string[] OwnAircraftGlassMarkers =
+        {
+            "glass", "windshield", "windscreen", "visor", "hologram",
+        };
+
+        private static readonly string[] OwnAircraftFrameAllowMarkers =
+        {
+            "frame", "strut", "brace", "hinge", "trim", "rail", "seal",
+        };
+
         private static readonly string[] TransparentKeywords =
         {
             "_SURFACE_TYPE_TRANSPARENT",
@@ -46,6 +56,7 @@ namespace NOVISR.Targets
         };
 
         private readonly Dictionary<Material, bool> _cache = new Dictionary<Material, bool>(512);
+        private readonly Dictionary<Material, bool> _doubleSidedCache = new Dictionary<Material, bool>(512);
 
         internal bool IsSolid(Material material)
         {
@@ -62,9 +73,81 @@ namespace NOVISR.Targets
             return solid;
         }
 
+        internal bool IsDoubleSided(Material material)
+        {
+            if (material == null)
+                return false;
+
+            if (_doubleSidedCache.TryGetValue(material, out bool cached))
+                return cached;
+
+            bool doubleSided = ComputeDoubleSided(material);
+            if (_doubleSidedCache.Count > 8192)
+                _doubleSidedCache.Clear();
+            _doubleSidedCache[material] = doubleSided;
+            return doubleSided;
+        }
+
+        internal bool IsOwnAircraftSolid(Material material)
+        {
+            if (!IsSolid(material))
+                return false;
+
+            try
+            {
+                if (IsGlassString(material.name))
+                    return false;
+
+                string shaderName = material.shader != null ? material.shader.name : string.Empty;
+                if (IsGlassString(shaderName))
+                    return false;
+
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        internal static bool IsOwnAircraftGlassRenderer(Renderer renderer)
+        {
+            if (renderer == null)
+                return true;
+
+            return IsGlassString(renderer.gameObject.name);
+        }
+
+        private static bool IsGlassString(string value)
+        {
+            if (!ContainsAnyMarker(value, OwnAircraftGlassMarkers))
+                return false;
+
+            return !ContainsAnyMarker(value, OwnAircraftFrameAllowMarkers);
+        }
+
         internal void Clear()
         {
             _cache.Clear();
+            _doubleSidedCache.Clear();
+        }
+
+        private static bool ComputeDoubleSided(Material material)
+        {
+            try
+            {
+                if (material.HasProperty("_Cull") && material.GetFloat("_Cull") < 0.5f)
+                    return true;
+                if (material.HasProperty("_DoubleSidedEnable") && material.GetFloat("_DoubleSidedEnable") > 0.5f)
+                    return true;
+                if (material.IsKeywordEnabled("_DOUBLESIDED_ON"))
+                    return true;
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static bool Compute(Material material)

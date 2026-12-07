@@ -3,6 +3,156 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.36 — 2026-12-07
+
+### Changed
+- **Simplified FullColor unit categories**: Broad units (buildings, air, sea, ground) in FullColor mode now share three unified faction channels (`Friendly`, `Enemy`, `Neutral`) in [VisrConfig](src/NOVISR/Core/VisrConfig.cs), [Palette](src/NOVISR/Rendering/Palette.cs), and [ConfigMenuPatch](src/NOVISR/UI/ConfigMenuPatch.cs), removing the separate `4. Full Color - Buildings` sub-section and Air/Sea/Ground splits while keeping distinct silhouette outlines between buildings and vehicles.
+- **Bundled VISR radial menu icon**: Embedded [visr-icon.png](src/NOVISR/Resources/visr-icon.png) directly into `NOVISR.dll` (`NOVISR.visr-icon.png`) and removed automatic `nightvis-icon.png` extraction in [VisrRadialMenu](src/NOVISR/UI/VisrRadialMenu.cs) (optional external `visr-icon.png` in the plugin folder still overrides if present).
+
+## 0.2.35 — 2026-12-07
+
+### Added & Changed
+- **Same-frame GPU Hi-Z occlusion culling (Plan B)**: Added [HiZCulling.compute](unity/Assets/NOVISR/HiZCulling.compute), [DepthIndirect.shader](unity/Assets/NOVISR/DepthIndirect.shader), and [HiZCuller](src/NOVISR/Rendering/HiZCuller.cs). Phase 1 draws `Terrain` and near solids (`< 1500m`) into `_targets.Depth`, builds a half-res MAX depth pyramid, and culls distant (`>= 1500m`) instances on the GPU before `CommandBuffer.DrawMeshInstancedIndirect`, skipping vertices and fragments behind mountains or nearby buildings.
+- **CPU batching & traversal optimizations (Plan A)**:
+  - Indirect batches merge all non-terrain solid categories and `Mid/Far` distances into one batch per `(Mesh, Submesh, DoubleSided)` with per-instance `VisrCategory` passed in the structured buffer.
+  - [FrameBatcher.IsUnitEntryVisible](src/NOVISR/Rendering/FrameBatcher.cs) evaluates managed `LodGroupInfo` before calling `activeInHierarchy`/`forceRenderingOff` native Unity interop.
+  - Added `HiZOcclusionCulling`, `UnitMaxDistance`, and `UnitMinDetailPixels` in [VisrConfig](src/NOVISR/Core/VisrConfig.cs), adjusted distance slider upper bounds to `50000m`, and reduced `VISR cockpit cache` debug log spam.
+
+## 0.2.34 — 2026-12-07
+
+### Added & Changed
+- **Radial menu icon extraction & custom icon loading**: [VisrRadialMenu](src/NOVISR/UI/VisrRadialMenu.cs) automatically exports the original `Nightvis` radial sprite (`iconSprite`) to `nightvis-icon.png` in the plugin folder for editing, and automatically loads `visr-icon.png` from the plugin folder (reloading on modification timestamp changes) whenever present.
+- **Native Nuclear Option Controls keybinding**: Added [VisrKeybind](src/NOVISR/Core/VisrKeybind.cs) to inject a `VISR` (`Toggle VISR`) Rewired `InputAction` into Nuclear Option's own `InputManager_Base` and `ControlMapper` (`Options -> Controls -> Edit Bindings`, defaulting to `V` and persisted by Rewired's `UserDataStore`). Removed `ToggleKey` from [VisrConfig](src/NOVISR/Core/VisrConfig.cs).
+
+## 0.2.33 — 2026-12-07
+
+### Fixed
+- **Eliminated FOV-dependent unit and building popping**:
+  - Removed `Building` and `GroundVehicle` from `TargetRegistry`'s `CanSubpixelCull` (restricting `MinDetailPixels` subpixel culling to `Static` clutter props and `Scenery` only), preventing ground vehicles and buildings from popping in/out when zooming or widening FOV (especially when `MinDetailPixels` is raised).
+  - Capped the subpixel reference FOV at `60°` in `FrameBatcher.Build` so widening FOV in cockpit view (`50° -> 85°`) does not hide previously visible scenery/props.
+  - Restricted `EvaluateLodLevel` `allowCull` to `VisrCategory.Static` clutter props only so `Terrain` and `Building` LODGroups never cull to `-1` at wide FOV.
+  - Hardened `TargetRegistry.BuildUnitGroup` (`EstimateExtentMagnitude` fallback when `renderer.bounds` is empty) and padded frustum bounding spheres (`* 1.15 + 2m` on unit groups, `* 1.1` on static entries) to prevent edge popping on close/animated/large objects.
+
+## 0.2.32 — 2026-12-07
+
+### Fixed
+- **Fixed full-view/glass semi-transparency in cockpit mask**:
+  - Removed `CameraStateManager.cameraPivot` / `cockpitCam` blind hierarchy scanning from `FrameBatcher.RefreshCockpitCache` (keeping only `followingUnit`, `Aircraft.cockpitRenderers`, `Aircraft.cockpit`, and `Cockpit` components) so camera-rig overlays cannot paint over the view.
+  - Added `_Cull` (`CullMode.Back` default, `CullMode.Off` only for double-sided materials) to `Probe.shader` and `_cockpitMaskMaterial` so closed fuselage/cockpit shell backfaces are culled identically to the scene camera instead of painting over windows.
+  - Added `VISR cockpit cache` diagnostic logging when `MaskDebug` is enabled in cockpit mode.
+
+## 0.2.31 — 2026-12-07
+
+### Fixed
+- **Eliminated glass leakage into cockpit see-through mask**: Replaced blind `DrawRenderers(RenderQueueRange.opaque, 1 << PhysicsLayers.Cockpit)` in `VisrCockpitMaskPass` with per-submesh `SolidClassifier.IsOwnAircraftSolid` + `IsOwnAircraftGlassRenderer` + `Canopy.glassRenderers` filtering across `followingUnit`, `Aircraft.cockpitRenderers`, `Aircraft.cockpit`, `CameraStateManager.cockpitCam`/`cameraPivot`, and `Cockpit` components (`doorGlass`, `cockpitWindowGlass`, `windshield`, HUD/visor glass stay 100% transparent to VISR while opaque frames/seats/consoles/fuselage keep the 70% overlay).
+- **Disabled unstable CPU cone culling by default**: Moved Center Limit CPU cone culling behind `99. Debug -> ExperimentalConeCulling` (default `false`) to avoid FOV/cone-edge popping on close, large, animated or LOD-switched objects; also hardened `StaticFrustumTest` unknown-bounds fallback and terrain/close-object guards when `ExperimentalConeCulling` is manually enabled.
+
+## 0.2.30 — 2026-12-07
+
+### Changed
+- **Full own-aircraft see-through mask in cockpit view**: `FrameBatcher` and `VisrRenderer` now include all visible opaque (non-glass/non-transparent) parts of the player's own aircraft (`followingUnit` — nose, fuselage, canopy frames, wings, rotors, hardpoints/weapons, etc., explicitly excluding `Canopy.glassRenderers` and transparent materials via `SolidClassifier`) in `_VisrCockpitMask` alongside `PhysicsLayers.Cockpit`, aligned to the cockpit camera's projection orientation.
+- **Collapsible F1 configuration menu**: Added `ConfigMenuPatch` to hook `BepInEx.ConfigurationManager` for `NOVISR`, turning every top-level section (`1. General` .. `99. Debug`) and nested `4. Full Color` sub-sections (`Environment`, `Buildings`, `Units`) into clickable collapsible accordions while keeping search filtering native.
+
+## 0.2.29 — 2026-12-07
+
+### Added
+- **Monochrome & FullColor modes**: `VisrConfig.ColorMode` (`Monochrome` / `FullColor`) allows switching between the unified single-color outline/fill style and full per-faction/per-type outlines & fills (expanding `VisrCategory` from 8 to 14 categories, splitting units into Air/Sea/Ground x Friendly/Enemy plus Neutral, and updating `_MaskSchema` to 7).
+- **Hierarchical BepInEx ConfigurationManager menu**: Organized settings with `Order` tags into graded sections (`1. General`, `2. Shared Style`, `3. Monochrome`, `4. Full Color - Environment`, `4. Full Color - Buildings`, `4. Full Color - Units`, `5. Effects`, `6. Performance`, `99. Debug`).
+- **Center Limit Cockpit See-Through Overlay (F-35 DAS style)**: When Center Limit is active and `CenterLimitCockpitOverlay` is enabled, `VisrCockpitMaskPass` captures the cockpit layer into an R8 mask RT and `Composite.shader` (`One / OneMinusSrcAlpha`) overlays VISR onto cockpit pixels within the view cone at configurable `CenterLimitCockpitOpacity` (default `0.70`) while keeping exterior pixels purely additive (`alpha = 0`).
+- **Center Limit View-Cone Culling**: `FrameBatcher` runs `SphereInCone` against the active view cone (with outline margin) on both static props and unit groups when Center Limit is active, skipping entries wholly outside the cone while preserving anything partially intersecting it (`SkippedCone` reported in `MaskDebug`).
+
+## 0.2.28 — 2026-12-07
+
+移除导致近处建筑自我遮挡被跳过、且未解决平视帧率问题的 `0.2.27` Hi-Z 异步回读遮挡逻辑；改为安全、零误剔除的远景城市/小道具分级距离与像素阈值控制。
+
+### 改动
+
+- **回退 `HiZ` 遮挡回读**：移除 `HiZ.shader`、`VisrTargets` 下采样 RT 与 `FrameBatcher.IsOccluded`（多部件建筑的子部件或偏移中心在自写深度缓冲区下会触发自我遮挡误剔除），保留 `Near / Mid / Far` Early-Z 分桶；
+- **新增 `6. Performance` 可调性能裁切（[VisrConfig](src/NOVISR/Core/VisrConfig.cs) / [FrameBatcher](src/NOVISR/Rendering/FrameBatcher.cs)）**：
+  - `PropMaxDistance`（默认 `12000` m，`0` = 不限）：限制静态小道具最大距离；
+  - `BuildingMaxDistance`（默认 `22000` m，`0` = 不限）：限制建筑/景物最大距离（`Terrain`、空中单位、舰船与导弹不受影响）；
+  - `MinDetailPixels`（默认 `1.2` px，`0` = 关闭）：跳过投影半径不足阈值的远景静态道具、建筑与地面车辆；
+- `MaskDebug` 日志新增 `mode=cockpit|ext`、`fov=...` 与 `dist=` 计数，用于精确排查平视帧率。
+
+## 0.2.27 — 2026-12-07
+
+针对平视/座舱视角下“远处被近处建筑/山体/机身遮挡的城市与大量单位仍引发帧率暴跌”，新增保守 Hi-Z 遮挡剔除、远景单位亚像素剔除与 Early-Z 分桶绘制。
+
+### 新增与优化
+
+- **保守 GPU Hi-Z 遮挡剔除（[HiZ.shader](unity/Assets/NOVISR/HiZ.shader)、[VisrTargets](src/NOVISR/Rendering/VisrTargets.cs)、[VisrRenderer](src/NOVISR/Rendering/VisrRenderer.cs)、[FrameBatcher](src/NOVISR/Rendering/FrameBatcher.cs)）**：
+  - 每帧末将线性深度通过 3 级 `4×4 max` 下采样到 `64×36` 保守深度网格，并通过 `AsyncGPUReadback` 无阻塞回读；
+  - 结合相机角速度与位移做安全边距扩张（快速转动时自动跳过），把严格位于山体/近处建筑最大深度之后的远景静态目标与单位整组在 CPU 端直接跳过；
+  - 新增 `99. Debug/OcclusionCulling` 开关（默认 `true`），可在 F1 中即时对比效果与帧率。
+- **远景建筑/地面单位亚像素剔除与修复 `smallStatic`**：
+  - 修复 `Static` 小道具受所属建筑群 `GroupRadius` 放大而几乎无法触发 `smallStatic` 的问题；
+  - 为静止 `Building` / `Scenery` / `GroundVehicle` 单位组加入 `0.75 px` 投影半径阈值（空中 `Aircraft` / `Missile` / `Ship` 保持全距豁免），同时为静态 `LODGroup` 缓存 `StaticRefPoint`。
+- **Near / Mid / Far Early-Z 分桶**：在 `Terrain` 之后按 `< 2 km` / `2–10 km` / `> 10 km` 顺序提交批处理，强化 GPU 硬件 Early-Z 遮挡剔除。
+- `MaskDebug` 日志新增 `smallUnit` 与 `occl` 剔除统计。
+
+### 验证
+
+- `tools/build-shaders.ps1` 与 `tools/build.ps1` 重新构建 `novisr.shaders` 与 `NOVISR.dll`；待实机座舱平视场景复测。
+
+## 0.2.26 — 2026-12-07
+
+修复风力发电机旋转叶片轮廓冻结，并进一步压低 `FrameBatcher.Build` 主线程耗时。
+
+### 修复
+
+- 静态缓存 `StaticMatrix` / `StaticCenter` 改为仅对 `IsTerrainSurface` 地形块启用；风力发电机等非地形静态建筑恢复每帧读取实时 `TransformPoint` / `localToWorldMatrix`，解决旋转叶片轮廓位置与动画脱节问题；
+- [TargetRegistry](src/NOVISR/Targets/TargetRegistry.cs) / [FrameBatcher](src/NOVISR/Rendering/FrameBatcher.cs) 改为直接按 `UnitGroup` 做整单位视锥裁剪（视锥外单位整组跳过），删除每帧 `ComputeUnitFrustum` 对全部数千个 `unitEntries` 的两次遍历与字典重建；静止建筑/景物单位（`Building` / `Scenery`）复用组根静态坐标加浮动原点偏移。
+
+### 验证
+
+- `tools/build.ps1` 构建并更新 `dist/`；未部署、未启动游戏，待实机对比 `cpu(ms): build` 与风力发电机叶片同步。
+
+## 0.2.25 — 2026-12-07
+
+全面降低主线程 CPU 与 GPU 开销（并加入 `MaskDebug` 分段耗时日志）。
+
+### CPU 优化
+
+- [FrameBatcher](src/NOVISR/Rendering/FrameBatcher.cs)：
+  - 静态目标采用纯 C# 视锥前置剔除（直接用 `StaticCenter` + 单次浮动原点锚点偏移），避免对视野外对象调用 `Transform` / `Renderer` 原生属性；
+  - 静态目标在地图原点共享时直接复用缓存的 `StaticMatrix` 叠加原点偏移，不再每帧访问 `localToWorldMatrix`；
+  - 移除逐部件 `Matrix4x4.lossyScale`（SVD 分解），改为每个 entry 一次列向量平方和检查；
+  - 预缓存 `MeshId`、`SubmeshCount`、`GameObject` 与 `LodGroupInfo.RegisteredLodMask`，跳过对单位的无用 `AccumulateLods` 扫描，并把所有调试统计/字符串拼接门控在 `MaskDebug` 内；
+  - 单位不再同时绘制全部 LOD 等级，改用已缓存的 `LodGroupInfo` 屏幕高度数学选中单一注册等级；
+  - 仅对 `VisrCategory.Static` 小道具启用投影像素半径阈值（`< 0.75 px` 跳过），保留 `Terrain`、`Building*` 与 `Unit*` 全覆盖。
+- [TargetRegistry](src/NOVISR/Targets/TargetRegistry.cs)：5 秒扫描不再重复 `FindObjectsOfType<Scenery>`。
+
+### GPU 优化
+
+- [VisrRenderer](src/NOVISR/Rendering/VisrRenderer.cs)：水面合并为单次 MRT 绘制（一次同时写 `Depth` 与 `Mask`），省去第二遍全屏水面 pass；
+- [Depth.shader](unity/Assets/NOVISR/Depth.shader)：支持 `_Cull` 属性，常规实体与地形使用 `Cull Back`，仅负缩放/双面材质使用 `Cull Off`；先画 `Terrain` 批次以提升硬件 Early-Z 剔除率；
+- [Composite.shader](unity/Assets/NOVISR/Composite.shader)：开启 `CenterLimit` 时在邻域采样之前提前早退，跳过锥角外全部纹理采样。
+
+### 诊断
+
+- `MaskDebug` 每 120 帧日志新增 `cpu(ms): build=..., record=..., exec=...` 分段耗时与 `smallStatic` 剔除计数。
+
+## 0.2.24 — 2026-12-07
+
+修复导致“随镜头移动单位整船/多部件缺失、`MaskAll` 非地形消失、`ForceUnits` 方片在而船体不出现”的根本原因：GPU Instancing shader 变体被裁剪。
+
+### 原因
+
+- `unity/ProjectSettings/GraphicsSettings.asset` 中 `m_InstancingStripping` 为 `0`（Strip Unused）；
+- `BuildShaderBundle` 仅打包 `.shader` 资源且包内无开启 instancing 的材质，导致 Unity 在构建 `novisr.shaders` 时把 `Depth.shader`、`Mask.shader`、`Probe.shader` 的 `INSTANCING_ON` 变体全部裁剪（解压验证每支 shader 仅剩 2 个 DXBC，不含 `UnityInstancing_PerDraw` / `unity_ObjectToWorldArray`）；
+- 当某个 `(Mesh, Submesh, Category)` 批次在视锥内仅 1 个实例时，[FrameBatcher](src/NOVISR/Rendering/FrameBatcher.cs) 走 `cmd.DrawMesh`（正常）；当镜头移动使第 2 个同网格实例进入视锥（或开启 `MaskAll`）时，切换为 `cmd.DrawMeshInstanced`，因无 `INSTANCING_ON` 变体而无法读取实例矩阵，整批物体消失。
+
+### 修复
+
+- `unity/ProjectSettings/GraphicsSettings.asset` 将 `m_InstancingStripping` 改为 `2`（Keep All），重建 `novisr.shaders`（`Depth`/`Mask`/`Probe` 均确认包含 4 个 DXBC 及 `UnityInstancing_PerDraw` / `unity_ObjectToWorldArray`）；
+- `FrameBatcher.BatchKey` 纳入 `unitOwned`，防止静态目标与单位目标共享 `(mesh, submesh, category)` 时 `UnitOwned` 粘滞影响 `ForceUnits`；
+- `Mask.shader` 水面 mask pass 改为 `ZWrite Off`，避免在随后的水面线性深度 pass 前提前写入硬件深度。
+
+### 验证
+
+- `novisr.shaders` 解压校验：`Probe` / `Depth` / `Mask` 均含 4 个 DXBC 与 `unity_ObjectToWorldArray`。
+- `tools/build.ps1` 构建并更新 `dist/`；未部署、未启动游戏，待实机测试。
+
 ## 0.2.23 — 2026-12-06
 
 根据 ForceUnits 截图（方片在船位置、船体不出现），继续查“船体网格绘制本身”。

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Text;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -11,40 +12,57 @@ namespace NOVISR.Rendering
     /// <summary>
     /// Turns the visible subset of the target registry into instanced draw batches.
     ///
-    /// Invariants:
-    ///  - Coverage does not depend on Unity's per-camera LOD bookkeeping. Every
-    ///    LODGroup draws exactly one level (the most detailed registered level,
-    ///    normally LOD0) whenever the group is inside the camera frustum.
-    ///    Renderer.enabled / Renderer.isVisible are per-camera state that changes
-    ///    with distance, view angle, shadow passes and reflection probes; using
-    ///    them here makes the mask come and go.
-    ///  - Non-LOD targets are drawn when enabled, active and inside the camera
-    ///    frustum. Renderer.isVisible is not used.
-    ///  - Geometry is grouped by (mesh, submesh, category). Skinned meshes use
-    ///    DrawRenderer because they cannot be instanced.
-    ///  - Matrices are copied into persistent lists only; no per-frame allocation
-    ///    once the buffers have grown.
+    /// Visibility & performance pipeline:
+    ///  1. Pure managed C# frustum, distance and screen-pixel checks run BEFORE any
+    ///     UnityEngine.Object / Transform native interop.
+    ///  2. Unit groups are frustum/distance/sub-pixel tested once at the group root;
+    ///     culled units never touch their child entries.
+    ///  3. Terrain and stationary map buildings/scenery reuse scan-time anchor coords
+    ///     shifted by the per-frame floating-origin delta.
+    ///  4. Terrain draws first, followed by Near / Mid / Far buckets so hardware Early-Z
+    ///     rejects distant geometry behind closer buildings and hills.
     /// </summary>
     internal sealed class FrameBatcher
     {
         private const int InstanceLimit = 1023;
+        private const float StaticLodCullSafetyFactor = 0.85f;
+        private const float NearDistSq = 1500f * 1500f;
+        private const float MidDistSq = 10000f * 10000f;
+        private const float CockpitExtraScanInterval = 0.25f;
+
+        private static readonly FieldInfo AircraftCanopiesField =
+            typeof(Aircraft).GetField("canopies", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo CanopyGlassRenderersField =
+            typeof(Canopy).GetField("glassRenderers", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo AircraftCockpitRenderersField =
+            typeof(Aircraft).GetField("cockpitRenderers", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo AircraftCockpitPartField =
+            typeof(Aircraft).GetField("cockpit", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo CockpitAircraftField =
+            typeof(Cockpit).GetField("aircraft", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 
         private readonly struct BatchKey : IEquatable<BatchKey>
         {
             private readonly int _meshId;
             private readonly int _submesh;
             private readonly int _category;
+            private readonly bool _unitOwned;
+            private readonly bool _doubleSided;
 
-            internal BatchKey(int meshId, int submesh, int category)
+            internal BatchKey(int meshId, int submesh, int category, bool unitOwned, bool doubleSided)
             {
                 _meshId = meshId;
                 _submesh = submesh;
                 _category = category;
+                _unitOwned = unitOwned;
+                _doubleSided = doubleSided;
             }
 
             public bool Equals(BatchKey other)
             {
-                return _meshId == other._meshId && _submesh == other._submesh && _category == other._category;
+                return _meshId == other._meshId && _submesh == other._submesh &&
+                       _category == other._category && _unitOwned == other._unitOwned &&
+                       _doubleSided == other._doubleSided;
             }
 
             public override bool Equals(object obj)
@@ -59,6 +77,8 @@ namespace NOVISR.Rendering
                     int hash = _meshId;
                     hash = (hash * 397) ^ _submesh;
                     hash = (hash * 397) ^ _category;
+                    hash = (hash * 397) ^ (_unitOwned ? 1 : 0);
+                    hash = (hash * 397) ^ (_doubleSided ? 2 : 0);
                     return hash;
                 }
             }
@@ -68,10 +88,57 @@ namespace NOVISR.Rendering
         {
             internal Mesh Mesh;
             internal int Submesh;
+            internal int SubmeshCount;
             internal VisrCategory Category;
             internal bool UnitOwned;
+            internal bool DoubleSided;
             internal readonly List<Matrix4x4> Matrices = new List<Matrix4x4>(64);
             internal Matrix4x4[] Buffer;
+            internal bool Active;
+        }
+
+        private readonly struct IndirectBatchKey : IEquatable<IndirectBatchKey>
+        {
+            private readonly int _meshId;
+            private readonly int _submesh;
+            private readonly bool _doubleSided;
+
+            internal IndirectBatchKey(int meshId, int submesh, bool doubleSided)
+            {
+                _meshId = meshId;
+                _submesh = submesh;
+                _doubleSided = doubleSided;
+            }
+
+            public bool Equals(IndirectBatchKey other)
+            {
+                return _meshId == other._meshId && _submesh == other._submesh && _doubleSided == other._doubleSided;
+            }
+
+            public override bool Equals(object obj)
+            {
+                return obj is IndirectBatchKey other && Equals(other);
+            }
+
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    int hash = _meshId;
+                    hash = (hash * 397) ^ _submesh;
+                    hash = (hash * 397) ^ (_doubleSided ? 1 : 0);
+                    return hash;
+                }
+            }
+        }
+
+        private sealed class IndirectBatch
+        {
+            internal Mesh Mesh;
+            internal int Submesh;
+            internal int SubmeshCount;
+            internal bool DoubleSided;
+            internal readonly List<GpuInstanceData> Instances = new List<GpuInstanceData>(64);
             internal bool Active;
         }
 
@@ -81,27 +148,75 @@ namespace NOVISR.Rendering
             internal int Submesh;
             internal VisrCategory Category;
             internal bool UnitOwned;
+            internal bool DoubleSided;
+        }
+
+        private struct CockpitExtraEntry
+        {
+            internal Renderer Renderer;
+            internal Transform Transform;
+            internal GameObject GameObject;
+            internal int LayerBit;
+            internal bool IsCockpitLayer;
+            internal SolidPart[] Parts;
         }
 
         private readonly Dictionary<BatchKey, Batch> _batches = new Dictionary<BatchKey, Batch>(1024);
-        private readonly List<Batch> _activeBatches = new List<Batch>(512);
+        private readonly Dictionary<IndirectBatchKey, IndirectBatch> _indirectBatches = new Dictionary<IndirectBatchKey, IndirectBatch>(512);
+        private readonly Dictionary<BatchKey, Batch> _cockpitMainBatches = new Dictionary<BatchKey, Batch>(64);
+        private readonly Dictionary<BatchKey, Batch> _cockpitOverlayBatches = new Dictionary<BatchKey, Batch>(64);
+        private readonly List<Batch> _activeTerrainBatches = new List<Batch>(256);
+        private readonly List<Batch> _activeNearBatches = new List<Batch>(256);
+        private readonly List<Batch> _activeMidBatches = new List<Batch>(256);
+        private readonly List<Batch> _activeFarBatches = new List<Batch>(256);
+        private readonly List<IndirectBatch> _activeIndirectBatches = new List<IndirectBatch>(512);
+        private readonly List<Batch> _activeCockpitMainBatches = new List<Batch>(64);
+        private readonly List<Batch> _activeCockpitOverlayBatches = new List<Batch>(64);
         private readonly List<DirectDraw> _directDraws = new List<DirectDraw>(256);
+        private readonly List<DirectDraw> _cockpitMainDirectDraws = new List<DirectDraw>(16);
+        private readonly List<DirectDraw> _cockpitOverlayDirectDraws = new List<DirectDraw>(16);
+        private readonly List<CockpitExtraEntry> _cockpitExtraEntries = new List<CockpitExtraEntry>(64);
+        private readonly HashSet<Renderer> _cockpitGlassRenderers = new HashSet<Renderer>();
+        private readonly HashSet<Renderer> _cockpitGroupRenderers = new HashSet<Renderer>();
+        private readonly HashSet<Renderer> _seenCockpitExtras = new HashSet<Renderer>();
         private readonly Matrix4x4[] _instanceChunk = new Matrix4x4[InstanceLimit];
+        private Unit _cachedCockpitExtraUnit;
+        private float _nextCockpitExtraScan;
+        private Unit _lastLoggedCockpitUnit;
+        private int _lastCockpitLogFrame = -300;
 
-        // Per-frame LOD analysis. _registeredLods / _enabledLods / _lodLevelUnion
-        // are working sets; _preferredLods is what the visibility test reads.
-        private readonly Dictionary<LodGroupInfo, int> _registeredLods = new Dictionary<LodGroupInfo, int>(256);
-        private readonly Dictionary<LodGroupInfo, int> _enabledLods = new Dictionary<LodGroupInfo, int>(256);
-        private readonly Dictionary<LodGroupInfo, int> _preferredLods = new Dictionary<LodGroupInfo, int>(256);
-        private readonly Dictionary<LodGroupInfo, uint> _lodLevelUnion = new Dictionary<LodGroupInfo, uint>(256);
         private readonly Plane[] _frustumPlanes = new Plane[6];
+        private readonly HashSet<LodGroupInfo> _debugSeenLodGroups = new HashSet<LodGroupInfo>(256);
         private readonly string[] _lodPartialExamples = new string[3];
 
+        private int _frameId;
         private int _cullingMask;
         private Unit _cockpitUnit;
+        private bool _collectCockpitUnit;
+        private bool _useIndirect;
         private bool _ignoreUnityVisibility;
+        private bool _collectUnitStats;
+        private Vector3 _cameraPos;
+        private Vector3 _camForward;
+        private Vector3 _originDelta;
+        private bool _hasOriginDelta;
+        private float _lodScaleFactor;
+        private bool _orthographic;
+        private float _orthoLodHeight;
+        private float _projScaleSq;
+        private float _minDetailPxSq;
+        private float _unitMinDetailPxSq;
+        private float _propMaxDistSq;
+        private float _buildingMaxDist;
+        private float _buildingMaxDistSq;
+        private float _unitMaxDistSq;
+        private bool _useCone;
+        private float _coneCos;
+        private float _coneSin;
+
         private int _visibleCount;
         private int _partCount;
+        private int _cockpitPartCount;
         private int _entryCount;
 
         private int _skipDisabled;
@@ -110,6 +225,10 @@ namespace NOVISR.Rendering
         private int _skipCockpit;
         private int _skipLodOtherLevel;
         private int _skipFrustum;
+        private int _skipSmallStatic;
+        private int _skipSmallUnit;
+        private int _skipDistance;
+        private int _skipCone;
         private int _lodGroupCount;
         private int _lodFallbackGroups;
         private int _lodPartialGroups;
@@ -119,12 +238,10 @@ namespace NOVISR.Rendering
         private int _skippedNullMesh;
         private int _skippedBadSubmesh;
         private int _skippedDegenerateMatrix;
-        private readonly Dictionary<Unit, bool> _unitInFrustum = new Dictionary<Unit, bool>(256);
-        private readonly Dictionary<Unit, float> _unitRadius = new Dictionary<Unit, float>(256);
+
         private readonly HashSet<TargetEntry> _drawnEntries = new HashSet<TargetEntry>();
         private readonly int[] _visibleByCategory = new int[(int)VisrCategory.Count];
         private readonly Dictionary<Unit, int> _drawnPartsByUnit = new Dictionary<Unit, int>(256);
-        private bool _collectUnitStats;
 
         internal bool TryGetDrawnParts(Unit unit, out int parts)
         {
@@ -138,9 +255,16 @@ namespace NOVISR.Rendering
         }
 
         internal int VisibleCount => _visibleCount;
-        internal int ActiveBatchCount => _activeBatches.Count;
+        internal int ActiveBatchCount =>
+            _activeTerrainBatches.Count + _activeNearBatches.Count +
+            _activeMidBatches.Count + _activeFarBatches.Count +
+            _activeIndirectBatches.Count;
+        internal int Phase1BatchCount =>
+            _activeTerrainBatches.Count + _activeNearBatches.Count;
+        internal int IndirectBatchCount => _activeIndirectBatches.Count;
         internal int SkinnedCount => _directDraws.Count;
         internal int DrawnPartCount => _partCount;
+        internal int CockpitPartCount => _cockpitPartCount;
         internal int EntryCount => _entryCount;
         internal int SkippedDisabled => _skipDisabled;
         internal int SkippedInactive => _skipInactive;
@@ -148,6 +272,10 @@ namespace NOVISR.Rendering
         internal int SkippedCockpit => _skipCockpit;
         internal int SkippedOtherLod => _skipLodOtherLevel;
         internal int SkippedFrustum => _skipFrustum;
+        internal int SkippedSmallStatic => _skipSmallStatic;
+        internal int SkippedSmallUnit => _skipSmallUnit;
+        internal int SkippedDistance => _skipDistance;
+        internal int SkippedCone => _skipCone;
         internal int LodGroupCount => _lodGroupCount;
         internal int LodFallbackGroups => _lodFallbackGroups;
         internal int LodPartialGroups => _lodPartialGroups;
@@ -163,25 +291,58 @@ namespace NOVISR.Rendering
         internal void Reset()
         {
             _batches.Clear();
-            _activeBatches.Clear();
+            _indirectBatches.Clear();
+            _cockpitMainBatches.Clear();
+            _cockpitOverlayBatches.Clear();
+            _activeTerrainBatches.Clear();
+            _activeNearBatches.Clear();
+            _activeMidBatches.Clear();
+            _activeFarBatches.Clear();
+            _activeIndirectBatches.Clear();
+            _activeCockpitMainBatches.Clear();
+            _activeCockpitOverlayBatches.Clear();
             _directDraws.Clear();
+            _cockpitMainDirectDraws.Clear();
+            _cockpitOverlayDirectDraws.Clear();
+            _cockpitExtraEntries.Clear();
+            _cockpitGlassRenderers.Clear();
+            _cockpitGroupRenderers.Clear();
+            _seenCockpitExtras.Clear();
+            _cachedCockpitExtraUnit = null;
+            _nextCockpitExtraScan = 0f;
+            _lastLoggedCockpitUnit = null;
+            _lastCockpitLogFrame = -300;
             _visibleCount = 0;
             _partCount = 0;
+            _cockpitPartCount = 0;
         }
 
-        internal void Build(TargetRegistry registry, Camera camera, Unit cockpitUnit, bool ignoreUnityVisibility, bool collectUnitStats = false)
+        internal void Build(
+            TargetRegistry registry,
+            Camera camera,
+            int targetHeight,
+            Unit cockpitUnit,
+            VisrConfig config,
+            bool ignoreUnityVisibility,
+            bool collectUnitStats,
+            bool collectCockpitUnit,
+            bool useIndirect)
         {
-            for (int i = 0; i < _activeBatches.Count; i++)
-            {
-                Batch b = _activeBatches[i];
-                b.Matrices.Clear();
-                b.Active = false;
-            }
-
-            _activeBatches.Clear();
+            ClearActiveBatches(_activeTerrainBatches);
+            ClearActiveBatches(_activeNearBatches);
+            ClearActiveBatches(_activeMidBatches);
+            ClearActiveBatches(_activeFarBatches);
+            ClearActiveIndirectBatches(_activeIndirectBatches);
+            ClearActiveBatches(_activeCockpitMainBatches);
+            ClearActiveBatches(_activeCockpitOverlayBatches);
             _directDraws.Clear();
+            _cockpitMainDirectDraws.Clear();
+            _cockpitOverlayDirectDraws.Clear();
+
+            _frameId = Time.frameCount;
             _visibleCount = 0;
             _partCount = 0;
+            _cockpitPartCount = 0;
             _entryCount = 0;
 
             _skipDisabled = 0;
@@ -190,6 +351,10 @@ namespace NOVISR.Rendering
             _skipCockpit = 0;
             _skipLodOtherLevel = 0;
             _skipFrustum = 0;
+            _skipSmallStatic = 0;
+            _skipSmallUnit = 0;
+            _skipDistance = 0;
+            _skipCone = 0;
             _lodGroupCount = 0;
             _lodFallbackGroups = 0;
             _lodPartialGroups = 0;
@@ -199,157 +364,111 @@ namespace NOVISR.Rendering
             _skippedNullMesh = 0;
             _skippedBadSubmesh = 0;
             _skippedDegenerateMatrix = 0;
-            Array.Clear(_visibleByCategory, 0, _visibleByCategory.Length);
 
             _cullingMask = camera.cullingMask;
             _cockpitUnit = cockpitUnit;
+            _collectCockpitUnit = collectCockpitUnit && cockpitUnit != null;
+            _useIndirect = useIndirect;
             _ignoreUnityVisibility = ignoreUnityVisibility;
             _collectUnitStats = collectUnitStats;
-            _drawnPartsByUnit.Clear();
-            _drawnEntries.Clear();
-            _unitInFrustum.Clear();
+
+            if (_collectUnitStats)
+            {
+                Array.Clear(_visibleByCategory, 0, _visibleByCategory.Length);
+                _drawnPartsByUnit.Clear();
+                _drawnEntries.Clear();
+                _debugSeenLodGroups.Clear();
+            }
+
+            Transform camTf = camera.transform;
+            _cameraPos = camTf.position;
+            _camForward = camTf.forward;
+            float tanHalfFovY = Mathf.Max(0.001f, Mathf.Tan(Mathf.Clamp(camera.fieldOfView, 1f, 179f) * 0.5f * Mathf.Deg2Rad));
+            float lodBias = Mathf.Max(0.01f, QualitySettings.lodBias);
+            _orthographic = camera.orthographic;
+            if (_orthographic)
+            {
+                float orthoSpan = Mathf.Max(0.01f, 2f * camera.orthographicSize);
+                _orthoLodHeight = lodBias / orthoSpan;
+                float pxPerMeter = targetHeight / orthoSpan;
+                _projScaleSq = pxPerMeter * pxPerMeter;
+            }
+            else
+            {
+                _lodScaleFactor = lodBias / (2f * tanHalfFovY);
+                // Cap reference FOV at 60° so widening cockpit FOV never culls previously visible props.
+                float refTanHalfFovY = Mathf.Min(tanHalfFovY, 0.57735f);
+                float projScale = (0.5f * Mathf.Max(1, targetHeight)) / refTanHalfFovY;
+                _projScaleSq = projScale * projScale;
+            }
+
+            float minPx = Mathf.Max(0f, config.MinDetailPixels.Value);
+            _minDetailPxSq = minPx * minPx;
+            float unitMinPx = Mathf.Max(0f, config.UnitMinDetailPixels.Value);
+            _unitMinDetailPxSq = unitMinPx * unitMinPx;
+            float propMax = config.PropMaxDistance.Value;
+            _propMaxDistSq = propMax > 1f ? propMax * propMax : 0f;
+            float buildingMax = config.BuildingMaxDistance.Value;
+            _buildingMaxDist = buildingMax > 1f ? buildingMax : 0f;
+            _buildingMaxDistSq = _buildingMaxDist * _buildingMaxDist;
+            float unitMax = config.UnitMaxDistance.Value;
+            _unitMaxDistSq = unitMax > 1f ? unitMax * unitMax : 0f;
+
+            _useCone = false;
+            if (!ignoreUnityVisibility && !_orthographic &&
+                config.CenterLimitEnabled.Value && config.ExperimentalConeCulling.Value)
+            {
+                float halfAngleRad = Mathf.Clamp(config.CenterLimitAngle.Value, 10f, 180f) * 0.5f * Mathf.Deg2Rad;
+                if (halfAngleRad < 89.5f * Mathf.Deg2Rad)
+                {
+                    // Pad by ~1.15° so objects whose outline ring touches the cone edge are never skipped.
+                    float effHalf = Mathf.Min(Mathf.PI * 0.499f, halfAngleRad + 0.02f);
+                    _coneCos = Mathf.Cos(effHalf);
+                    _coneSin = Mathf.Sin(effHalf);
+                    _useCone = true;
+                }
+            }
+
+            Transform anchor = registry.OriginAnchor;
+            if (anchor != null)
+            {
+                _originDelta = anchor.position - registry.OriginAnchorPosition;
+                _hasOriginDelta = _originDelta.sqrMagnitude > 1e-6f;
+            }
+            else
+            {
+                _originDelta = Vector3.zero;
+                _hasOriginDelta = false;
+            }
 
             GeometryUtility.CalculateFrustumPlanes(camera, _frustumPlanes);
 
-            _registeredLods.Clear();
-            _enabledLods.Clear();
-            _preferredLods.Clear();
-            _lodLevelUnion.Clear();
-            AccumulateLods(registry.Statics);
-            AccumulateLods(registry.Units);
-            ResolvePreferredLods();
-            ComputeUnitFrustum(registry.Units);
-
-            AddEntries(registry.Statics);
-            AddEntries(registry.Units);
+            AddStaticEntries(registry.Statics);
+            AddUnitGroups(registry.UnitGroups, registry.Classifier);
         }
 
-        /// <summary>
-        /// Collects, per LODGroup, the union of registered levels plus the most
-        /// detailed level that is currently enabled. A group whose enabled level
-        /// was rejected by material classification still has a registered level
-        /// to fall back to.
-        /// </summary>
-        private void AccumulateLods(IReadOnlyList<TargetEntry> entries)
+        private static void ClearActiveBatches(List<Batch> batches)
         {
-            for (int i = 0; i < entries.Count; i++)
+            for (int i = 0; i < batches.Count; i++)
             {
-                TargetEntry entry = entries[i];
-                if (entry == null)
-                    continue;
-
-                if (entry.HasUnboundLodGroup)
-                    _unboundLodEntries++;
-
-                if (entry.Lod.Info == null || entry.Lod.LodMask == 0u)
-                    continue;
-
-                int level = LowestSetBit(entry.Lod.LodMask);
-                if (level < 0)
-                    continue;
-
-                LodGroupInfo info = entry.Lod.Info;
-
-                if (!_registeredLods.TryGetValue(info, out int registered) || level < registered)
-                    _registeredLods[info] = level;
-
-                _lodLevelUnion.TryGetValue(info, out uint union);
-                _lodLevelUnion[info] = union | entry.Lod.LodMask;
-
-                Renderer renderer = entry.Renderer;
-                if (renderer != null && renderer.enabled && renderer.gameObject.activeInHierarchy)
-                {
-                    if (!_enabledLods.TryGetValue(info, out int enabledLevel) || level < enabledLevel)
-                        _enabledLods[info] = level;
-                }
+                Batch b = batches[i];
+                b.Matrices.Clear();
+                b.Active = false;
             }
+
+            batches.Clear();
         }
 
-        private void ResolvePreferredLods()
+        private static void ClearActiveIndirectBatches(List<IndirectBatch> batches)
         {
-            _lodGroupCount = _registeredLods.Count;
-
-            foreach (KeyValuePair<LodGroupInfo, uint> pair in _lodLevelUnion)
+            for (int i = 0; i < batches.Count; i++)
             {
-                LodGroupInfo info = pair.Key;
-                int registeredLevels = CountBits(pair.Value);
-                int totalLevels = CountLevels(info.LodRenderers);
-                if (registeredLevels >= totalLevels)
-                    continue;
-
-                _lodPartialGroups++;
-                if (_lodPartialExampleCount < _lodPartialExamples.Length)
-                {
-                    string name = info.Group != null ? info.Group.name : "<lod>";
-                    _lodPartialExamples[_lodPartialExampleCount++] =
-                        name + " " + registeredLevels + "/" + totalLevels;
-                }
+                IndirectBatch b = batches[i];
+                b.Instances.Clear();
+                b.Active = false;
             }
 
-            foreach (KeyValuePair<LodGroupInfo, int> pair in _registeredLods)
-            {
-                if (_enabledLods.TryGetValue(pair.Key, out int enabledLevel))
-                {
-                    _preferredLods[pair.Key] = enabledLevel;
-                }
-                else
-                {
-                    // No enabled registered level: the level the game is drawing
-                    // either has no solid submeshes or is not registered. Draw the
-                    // most detailed registered level instead of dropping the object.
-                    _preferredLods[pair.Key] = pair.Value;
-                    _lodFallbackGroups++;
-                }
-            }
-        }
-
-        /// <summary>
-        /// Unit parts use one frustum test per unit (centre + unit radius) instead
-        /// of a per-renderer test. Individual part bounds can reject a part that is
-        /// still on screen (stale skinned bounds, animated pivots), which makes the
-        /// ship lose mask pieces one by one while the camera moves.
-        /// </summary>
-        private void ComputeUnitFrustum(IReadOnlyList<TargetEntry> units)
-        {
-            _unitRadius.Clear();
-
-            for (int i = 0; i < units.Count; i++)
-            {
-                TargetEntry entry = units[i];
-                if (entry == null || entry.OwnerUnit == null)
-                    continue;
-
-                Unit unit = entry.OwnerUnit;
-                _unitRadius.TryGetValue(unit, out float radius);
-                radius = Mathf.Max(radius, entry.GroupRadius * 1.05f);
-
-                if (entry.BoundingRadius > 0.0001f && entry.Transform != null)
-                {
-                    Vector3 partCenter = entry.Transform.TransformPoint(entry.LocalCenter);
-                    Vector3 unitCenter = unit.transform != null ? unit.transform.position : partCenter;
-                    radius = Mathf.Max(radius, (partCenter - unitCenter).magnitude + entry.BoundingRadius);
-                }
-                else if (entry.Renderer != null)
-                {
-                    Bounds bounds = entry.Renderer.bounds;
-                    Vector3 unitCenter = unit.transform != null ? unit.transform.position : bounds.center;
-                    radius = Mathf.Max(radius,
-                        (bounds.center - unitCenter).magnitude + bounds.extents.magnitude);
-                }
-
-                _unitRadius[unit] = radius;
-            }
-
-            foreach (KeyValuePair<Unit, float> pair in _unitRadius)
-            {
-                Unit unit = pair.Key;
-                if (unit == null)
-                    continue;
-
-                Vector3 center = unit.transform != null ? unit.transform.position : Vector3.zero;
-                float radius = pair.Value > 0.0001f ? pair.Value : 1f;
-                _unitInFrustum[unit] = SphereInFrustum(center, radius);
-            }
+            batches.Clear();
         }
 
         private bool SphereInFrustum(Vector3 center, float radius)
@@ -363,12 +482,834 @@ namespace NOVISR.Rendering
             return true;
         }
 
-        private bool UnitInFrustum(Unit unit, TargetEntry entry)
+        private bool SphereInCone(Vector3 center, float radius)
         {
-            if (unit != null && _unitInFrustum.TryGetValue(unit, out bool visible))
-                return visible;
+            if (!_useCone || radius <= 0.0001f)
+                return true;
 
-            return FrustumTest(entry);
+            Vector3 toCenter = center - _cameraPos;
+            float distSq = toCenter.sqrMagnitude;
+            float safeRadius = radius * 1.5f;
+            if (distSq <= safeRadius * safeRadius)
+                return true;
+
+            float dot = Vector3.Dot(toCenter, _camForward);
+            if (dot >= 0f && (dot * dot) >= distSq * (_coneCos * _coneCos))
+                return true;
+
+            float dist = Mathf.Sqrt(distSq);
+            float sinDelta = radius / dist;
+            float cosDelta = Mathf.Sqrt(Mathf.Max(0f, 1f - sinDelta * sinDelta));
+            float minCos = _coneCos * cosDelta - _coneSin * sinDelta;
+            return dot >= dist * minCos;
+        }
+
+        private bool IsSubpixel(float distSq, float radius, float minPxSq)
+        {
+            if (minPxSq <= 0f || radius <= 0.0001f)
+                return false;
+
+            if (_orthographic)
+                return (radius * radius * _projScaleSq) < minPxSq;
+
+            return distSq > 1f && (radius * radius * _projScaleSq) < (distSq * minPxSq);
+        }
+
+        private void AddStaticEntries(IReadOnlyList<TargetEntry> entries)
+        {
+            for (int i = 0; i < entries.Count; i++)
+            {
+                TargetEntry entry = entries[i];
+                if (entry == null)
+                    continue;
+
+                _entryCount++;
+                if (!IsStaticVisible(entry, out float distSq))
+                    continue;
+
+                SubmitEntry(entry, isUnit: false, distSq);
+            }
+        }
+
+        private void AddUnitGroups(IReadOnlyList<UnitGroup> groups, SolidClassifier classifier)
+        {
+            for (int g = 0; g < groups.Count; g++)
+            {
+                UnitGroup group = groups[g];
+                if (group == null || group.Entries == null || group.Entries.Length == 0)
+                    continue;
+
+                if (_cockpitUnit != null && group.Unit == _cockpitUnit)
+                {
+                    _entryCount += group.Entries.Length;
+                    _skipCockpit += group.Entries.Length;
+                    if (_collectCockpitUnit)
+                        AddCockpitUnitEntries(group, classifier);
+                    continue;
+                }
+
+                float distSq = 0f;
+                if (!_ignoreUnityVisibility)
+                {
+                    Vector3 center;
+                    if (group.IsStaticUnit && group.SharesMapOrigin)
+                        center = _hasOriginDelta ? group.StaticPosition + _originDelta : group.StaticPosition;
+                    else if (group.Transform != null)
+                        center = group.Transform.position;
+                    else
+                        center = Vector3.zero;
+
+                    distSq = (center - _cameraPos).sqrMagnitude;
+
+                    if (group.IsStaticUnit && _buildingMaxDistSq > 0f && distSq > _buildingMaxDistSq)
+                    {
+                        float maxR = _buildingMaxDist + group.BoundRadius;
+                        if (distSq > maxR * maxR)
+                        {
+                            _entryCount += group.Entries.Length;
+                            _skipDistance += group.Entries.Length;
+                            continue;
+                        }
+                    }
+                    else if (!group.IsStaticUnit && _unitMaxDistSq > 0f && distSq > _unitMaxDistSq)
+                    {
+                        float maxR = _unitMaxDistSq > 0f ? Mathf.Sqrt(_unitMaxDistSq) + group.BoundRadius : 0f;
+                        if (distSq > maxR * maxR)
+                        {
+                            _entryCount += group.Entries.Length;
+                            _skipDistance += group.Entries.Length;
+                            continue;
+                        }
+                    }
+
+                    float unitSubpixelSq = group.CanSubpixelCull ? _minDetailPxSq : _unitMinDetailPxSq;
+                    if (unitSubpixelSq > 0f && IsSubpixel(distSq, group.BoundRadius, unitSubpixelSq))
+                    {
+                        _entryCount += group.Entries.Length;
+                        _skipSmallUnit += group.Entries.Length;
+                        continue;
+                    }
+
+                    float frustumRadius = Mathf.Max(group.BoundRadius * 1.15f, group.BoundRadius + 2f);
+                    if (!SphereInFrustum(center, frustumRadius))
+                    {
+                        _entryCount += group.Entries.Length;
+                        _skipFrustum += group.Entries.Length;
+                        continue;
+                    }
+
+                    if (!SphereInCone(center, group.BoundRadius))
+                    {
+                        _entryCount += group.Entries.Length;
+                        _skipCone += group.Entries.Length;
+                        continue;
+                    }
+                }
+
+                TargetEntry[] entries = group.Entries;
+                for (int i = 0; i < entries.Length; i++)
+                {
+                    TargetEntry entry = entries[i];
+                    if (entry == null)
+                        continue;
+
+                    _entryCount++;
+                    if (!IsUnitEntryVisible(entry))
+                        continue;
+
+                    SubmitEntry(entry, isUnit: true, distSq);
+                }
+            }
+        }
+
+        private void AddCockpitUnitEntries(UnitGroup group, SolidClassifier classifier)
+        {
+            float now = Time.unscaledTime;
+            if (_cachedCockpitExtraUnit != group.Unit || now >= _nextCockpitExtraScan)
+            {
+                _cachedCockpitExtraUnit = group.Unit;
+                _nextCockpitExtraScan = now + CockpitExtraScanInterval;
+                RefreshCockpitCache(group, classifier);
+            }
+
+            TargetEntry[] entries = group.Entries;
+            for (int i = 0; i < entries.Length; i++)
+            {
+                TargetEntry entry = entries[i];
+                if (entry == null || !IsCockpitUnitEntryVisible(entry))
+                    continue;
+
+                Matrix4x4 matrix = entry.Transform != null
+                    ? entry.Transform.localToWorldMatrix
+                    : Matrix4x4.identity;
+                if (IsDegenerateMatrix(matrix))
+                    continue;
+
+                Material[] materials = entry.Renderer != null ? entry.Renderer.sharedMaterials : null;
+                bool isCockpitLayer = entry.LayerBit == (1 << (PhysicsLayers.Cockpit & 31));
+
+                for (int p = 0; p < entry.Parts.Length; p++)
+                {
+                    SolidPart part = entry.Parts[p];
+                    if (part.Renderer == null)
+                        continue;
+
+                    if (classifier != null && materials != null &&
+                        (uint)part.Submesh < (uint)materials.Length &&
+                        !classifier.IsOwnAircraftSolid(materials[part.Submesh]))
+                    {
+                        continue;
+                    }
+
+                    SubmitCockpitPart(part, matrix, isCockpitLayer);
+                }
+            }
+
+            for (int i = 0; i < _cockpitExtraEntries.Count; i++)
+            {
+                CockpitExtraEntry extra = _cockpitExtraEntries[i];
+                if (!extra.IsCockpitLayer && (_cullingMask & extra.LayerBit) == 0)
+                    continue;
+
+                GameObject go = extra.GameObject;
+                if (go == null || !go.activeInHierarchy)
+                    continue;
+
+                Renderer renderer = extra.Renderer;
+                if (renderer == null || renderer.forceRenderingOff || !renderer.enabled)
+                    continue;
+
+                Matrix4x4 matrix = extra.Transform != null
+                    ? extra.Transform.localToWorldMatrix
+                    : Matrix4x4.identity;
+                if (IsDegenerateMatrix(matrix))
+                    continue;
+
+                for (int p = 0; p < extra.Parts.Length; p++)
+                {
+                    SolidPart part = extra.Parts[p];
+                    if (part.Renderer != null)
+                        SubmitCockpitPart(part, matrix, extra.IsCockpitLayer);
+                }
+            }
+        }
+
+        private void RefreshCockpitCache(UnitGroup group, SolidClassifier classifier)
+        {
+            _cockpitGlassRenderers.Clear();
+            _cockpitGroupRenderers.Clear();
+            _cockpitExtraEntries.Clear();
+            _seenCockpitExtras.Clear();
+
+            for (int i = 0; i < group.Entries.Length; i++)
+            {
+                TargetEntry entry = group.Entries[i];
+                if (entry != null && entry.Renderer != null)
+                    _cockpitGroupRenderers.Add(entry.Renderer);
+            }
+
+            Unit unit = group.Unit;
+            if (unit is Aircraft aircraft)
+            {
+                if (AircraftCanopiesField != null && CanopyGlassRenderersField != null &&
+                    AircraftCanopiesField.GetValue(aircraft) is Canopy[] canopies)
+                {
+                    for (int c = 0; c < canopies.Length; c++)
+                    {
+                        Canopy canopy = canopies[c];
+                        if (canopy == null)
+                            continue;
+
+                        if (!(CanopyGlassRenderersField.GetValue(canopy) is Renderer[] glassRenderers))
+                            continue;
+
+                        for (int r = 0; r < glassRenderers.Length; r++)
+                        {
+                            Renderer glass = glassRenderers[r];
+                            if (glass != null)
+                                _cockpitGlassRenderers.Add(glass);
+                        }
+                    }
+                }
+
+                if (AircraftCockpitRenderersField != null &&
+                    AircraftCockpitRenderersField.GetValue(aircraft) is Renderer[] cockpitRenderers)
+                {
+                    for (int i = 0; i < cockpitRenderers.Length; i++)
+                        TryAddCockpitExtraRenderer(cockpitRenderers[i], classifier);
+                }
+
+                if (AircraftCockpitPartField != null &&
+                    AircraftCockpitPartField.GetValue(aircraft) is UnitPart cockpitPart &&
+                    cockpitPart != null)
+                {
+                    CollectCockpitExtraHierarchy(cockpitPart.transform, classifier);
+                }
+            }
+
+            try
+            {
+                Cockpit[] cockpits = UnityEngine.Object.FindObjectsOfType<Cockpit>(true);
+                for (int i = 0; i < cockpits.Length; i++)
+                {
+                    Cockpit cockpit = cockpits[i];
+                    if (cockpit == null)
+                        continue;
+
+                    Unit owner = CockpitAircraftField != null
+                        ? CockpitAircraftField.GetValue(cockpit) as Unit
+                        : null;
+                    if (owner != null && owner != unit)
+                        continue;
+
+                    CollectCockpitExtraHierarchy(cockpit.transform, classifier);
+                }
+            }
+            catch
+            {
+                // Scene may be unloading.
+            }
+
+            if (_collectUnitStats && (unit != _lastLoggedCockpitUnit || Time.frameCount - _lastCockpitLogFrame >= 300))
+            {
+                _lastLoggedCockpitUnit = unit;
+                _lastCockpitLogFrame = Time.frameCount;
+                Log.Always(string.Format(
+                    "VISR cockpit cache: unit='{0}', groupEntries={1}, extraRenderers={2}, canopyGlass={3}, extras=[{4}].",
+                    unit != null ? unit.name : "-",
+                    group.Entries.Length,
+                    _cockpitExtraEntries.Count,
+                    _cockpitGlassRenderers.Count,
+                    FormatCockpitExtraSample()));
+            }
+        }
+
+        private void CollectCockpitExtraHierarchy(Transform root, SolidClassifier classifier)
+        {
+            if (root == null)
+                return;
+
+            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < renderers.Length; i++)
+                TryAddCockpitExtraRenderer(renderers[i], classifier);
+        }
+
+        private void TryAddCockpitExtraRenderer(Renderer renderer, SolidClassifier classifier)
+        {
+            if (renderer == null || !_seenCockpitExtras.Add(renderer))
+                return;
+
+            if (_cockpitGroupRenderers.Contains(renderer))
+                return;
+
+            if (!(renderer is MeshRenderer) && !(renderer is SkinnedMeshRenderer))
+                return;
+
+            int layer = renderer.gameObject.layer;
+            if (IsIgnoredCockpitExtraLayer(layer))
+                return;
+
+            if (_cockpitGlassRenderers.Contains(renderer))
+                return;
+
+            SolidPart[] parts = TargetBuilder.BuildOwnAircraftParts(renderer, classifier);
+            if (parts == null || parts.Length == 0)
+                return;
+
+            _cockpitExtraEntries.Add(new CockpitExtraEntry
+            {
+                Renderer = renderer,
+                Transform = renderer.transform,
+                GameObject = renderer.gameObject,
+                LayerBit = 1 << (layer & 31),
+                IsCockpitLayer = layer == PhysicsLayers.Cockpit,
+                Parts = parts,
+            });
+        }
+
+        private static bool IsIgnoredCockpitExtraLayer(int layer)
+        {
+            return layer == PhysicsLayers.Water ||
+                   layer == PhysicsLayers.UI ||
+                   layer == PhysicsLayers.PP ||
+                   layer == PhysicsLayers.TargetCamPP ||
+                   layer == PhysicsLayers.HUD ||
+                   layer == PhysicsLayers.Effects ||
+                   layer == PhysicsLayers.Sun ||
+                   layer == PhysicsLayers.ExclusionZones ||
+                   layer == PhysicsLayers.PreviewRender ||
+                   layer == PhysicsLayers.EditorSelectOnly ||
+                   layer == PhysicsLayers.GrassBlockerProxy;
+        }
+
+        private void SubmitCockpitPart(SolidPart part, in Matrix4x4 matrix, bool isCockpitLayer)
+        {
+            _cockpitPartCount++;
+            if (part.Mesh == null)
+            {
+                List<DirectDraw> directList = isCockpitLayer ? _cockpitOverlayDirectDraws : _cockpitMainDirectDraws;
+                directList.Add(new DirectDraw
+                {
+                    Renderer = part.Renderer,
+                    Submesh = part.Submesh,
+                    Category = VisrCategory.None,
+                    UnitOwned = true,
+                    DoubleSided = part.DoubleSided,
+                });
+                return;
+            }
+
+            Dictionary<BatchKey, Batch> table = isCockpitLayer ? _cockpitOverlayBatches : _cockpitMainBatches;
+            List<Batch> activeList = isCockpitLayer ? _activeCockpitOverlayBatches : _activeCockpitMainBatches;
+            AddToBatch(
+                table,
+                activeList,
+                new BatchKey(part.MeshId, part.Submesh, 0, unitOwned: true, doubleSided: part.DoubleSided),
+                part.Mesh,
+                part.Submesh,
+                part.SubmeshCount,
+                VisrCategory.None,
+                matrix,
+                unitOwned: true,
+                doubleSided: part.DoubleSided);
+        }
+
+        private string FormatCockpitExtraSample()
+        {
+            if (_cockpitExtraEntries.Count == 0)
+                return "none";
+
+            StringBuilder sb = new StringBuilder();
+            int limit = Math.Min(12, _cockpitExtraEntries.Count);
+            for (int i = 0; i < limit; i++)
+            {
+                CockpitExtraEntry e = _cockpitExtraEntries[i];
+                if (i > 0)
+                    sb.Append(", ");
+                sb.Append(e.GameObject != null ? e.GameObject.name : "-")
+                  .Append(e.IsCockpitLayer ? "[Cockpit]" : "[Ext]");
+            }
+            if (_cockpitExtraEntries.Count > limit)
+                sb.Append(" ...+").Append(_cockpitExtraEntries.Count - limit);
+            return sb.ToString();
+        }
+
+        private bool IsCockpitUnitEntryVisible(TargetEntry entry)
+        {
+            if (entry.LayerBit != (1 << (PhysicsLayers.Cockpit & 31)) && (_cullingMask & entry.LayerBit) == 0)
+                return false;
+
+            GameObject go = entry.GameObject;
+            if (go == null || !go.activeInHierarchy)
+                return false;
+
+            Renderer renderer = entry.Renderer;
+            if (renderer == null || renderer.forceRenderingOff || !renderer.enabled)
+                return false;
+
+            if (_cockpitGlassRenderers.Contains(renderer) || SolidClassifier.IsOwnAircraftGlassRenderer(renderer))
+                return false;
+
+            if (entry.Lod.Info != null && entry.Lod.LodMask != 0u)
+            {
+                int selectedLod = EvaluateLodLevel(entry.Lod.Info, allowCull: false);
+                if (selectedLod >= 0 && (entry.Lod.LodMask & (1u << selectedLod)) == 0u)
+                    return false;
+            }
+
+            return true;
+        }
+
+        private void SubmitEntry(TargetEntry entry, bool isUnit, float distSq)
+        {
+            Matrix4x4 matrix;
+            if (!isUnit && entry.HasStaticMatrix && entry.SharesMapOrigin)
+            {
+                matrix = entry.StaticMatrix;
+                if (_hasOriginDelta)
+                {
+                    matrix.m03 += _originDelta.x;
+                    matrix.m13 += _originDelta.y;
+                    matrix.m23 += _originDelta.z;
+                }
+            }
+            else
+            {
+                matrix = entry.Transform.localToWorldMatrix;
+            }
+
+            if (IsDegenerateMatrix(matrix))
+            {
+                _skippedDegenerateMatrix += entry.Parts.Length;
+                return;
+            }
+
+            _visibleCount++;
+            if (_collectUnitStats)
+            {
+                if ((uint)entry.Category < (uint)_visibleByCategory.Length)
+                    _visibleByCategory[(int)entry.Category]++;
+
+                _drawnEntries.Add(entry);
+                if (isUnit && entry.OwnerUnit != null)
+                {
+                    int drawableParts = 0;
+                    for (int p = 0; p < entry.Parts.Length; p++)
+                    {
+                        if (entry.Parts[p].Renderer != null)
+                            drawableParts++;
+                    }
+
+                    _drawnPartsByUnit.TryGetValue(entry.OwnerUnit, out int drawnParts);
+                    _drawnPartsByUnit[entry.OwnerUnit] = drawnParts + drawableParts;
+                }
+            }
+
+            bool useIndirectPool = _useIndirect && entry.Category != VisrCategory.Terrain && distSq >= NearDistSq;
+            List<Batch> targetBatchList = null;
+            if (!useIndirectPool)
+            {
+                if (entry.Category == VisrCategory.Terrain)
+                    targetBatchList = _activeTerrainBatches;
+                else if (distSq < NearDistSq)
+                    targetBatchList = _activeNearBatches;
+                else if (distSq < MidDistSq)
+                    targetBatchList = _activeMidBatches;
+                else
+                    targetBatchList = _activeFarBatches;
+            }
+
+            for (int p = 0; p < entry.Parts.Length; p++)
+            {
+                SolidPart part = entry.Parts[p];
+                if (part.Renderer == null)
+                    continue;
+
+                if (useIndirectPool)
+                    AddIndirectPart(part, entry.Category, matrix, isUnit);
+                else
+                    AddPart(part, entry.Category, matrix, isUnit, targetBatchList);
+            }
+        }
+
+        private static bool IsDegenerateMatrix(in Matrix4x4 m)
+        {
+            float c0 = m.m00 * m.m00 + m.m10 * m.m10 + m.m20 * m.m20;
+            float c1 = m.m01 * m.m01 + m.m11 * m.m11 + m.m21 * m.m21;
+            float c2 = m.m02 * m.m02 + m.m12 * m.m12 + m.m22 * m.m22;
+            return (c0 + c1 + c2) <= 0.0000001f;
+        }
+
+        private bool IsStaticVisible(TargetEntry entry, out float distSq)
+        {
+            distSq = 0f;
+            if ((_cullingMask & entry.LayerBit) == 0)
+            {
+                _skipLayer++;
+                return false;
+            }
+
+            if (!_ignoreUnityVisibility)
+            {
+                if (!StaticFrustumTest(entry, out Vector3 worldCenter, out float radius))
+                {
+                    _skipFrustum++;
+                    return false;
+                }
+
+                if (!entry.IsTerrainSurface && !SphereInCone(worldCenter, radius))
+                {
+                    _skipCone++;
+                    return false;
+                }
+
+                distSq = (worldCenter - _cameraPos).sqrMagnitude;
+
+                if (entry.Category == VisrCategory.Static)
+                {
+                    if (_propMaxDistSq > 0f && distSq > _propMaxDistSq)
+                    {
+                        _skipDistance++;
+                        return false;
+                    }
+
+                    float effectiveRadius = entry.GroupRadius > 0.0001f
+                        ? Mathf.Min(entry.GroupRadius, radius * 2.5f)
+                        : radius;
+                    if (IsSubpixel(distSq, effectiveRadius, _minDetailPxSq))
+                    {
+                        _skipSmallStatic++;
+                        return false;
+                    }
+                }
+                else if (!entry.IsTerrainSurface && _buildingMaxDistSq > 0f && distSq > _buildingMaxDistSq)
+                {
+                    _skipDistance++;
+                    return false;
+                }
+            }
+
+            if (_collectUnitStats && entry.HasUnboundLodGroup)
+                _unboundLodEntries++;
+
+            if (entry.Lod.Info != null && entry.Lod.LodMask != 0u)
+            {
+                if (_collectUnitStats)
+                    RecordLodDebugStats(entry.Lod.Info);
+
+                bool allowLodCull = !_ignoreUnityVisibility && entry.Category == VisrCategory.Static;
+                int preferredLod = EvaluateLodLevel(entry.Lod.Info, allowCull: allowLodCull);
+                if (preferredLod < 0)
+                {
+                    _skipDisabled++;
+                    return false;
+                }
+
+                if ((entry.Lod.LodMask & (1u << preferredLod)) == 0u)
+                {
+                    _skipLodOtherLevel++;
+                    return false;
+                }
+
+                GameObject go = entry.GameObject;
+                if (go == null || !go.activeInHierarchy)
+                {
+                    _skipInactive++;
+                    return false;
+                }
+
+                Renderer renderer = entry.Renderer;
+                if (renderer == null || renderer.forceRenderingOff)
+                    return false;
+
+                _drawnLodEntries++;
+                return true;
+            }
+
+            GameObject nonLodGo = entry.GameObject;
+            if (nonLodGo == null || !nonLodGo.activeInHierarchy)
+            {
+                _skipInactive++;
+                return false;
+            }
+
+            Renderer nonLodRenderer = entry.Renderer;
+            if (nonLodRenderer == null || nonLodRenderer.forceRenderingOff)
+                return false;
+
+            if (!nonLodRenderer.enabled)
+            {
+                _skipDisabled++;
+                return false;
+            }
+
+            return true;
+        }
+
+        private bool IsUnitEntryVisible(TargetEntry entry)
+        {
+            if ((_cullingMask & entry.LayerBit) == 0)
+            {
+                _skipLayer++;
+                return false;
+            }
+
+            if (_collectUnitStats && entry.HasUnboundLodGroup)
+                _unboundLodEntries++;
+
+            // Evaluate LOD in pure managed C# first so other-LOD entries skip
+            // Unity GameObject/Renderer native interop calls.
+            bool hasLod = entry.Lod.Info != null && entry.Lod.LodMask != 0u;
+            if (hasLod)
+            {
+                if (_collectUnitStats)
+                    RecordLodDebugStats(entry.Lod.Info);
+
+                if (!_ignoreUnityVisibility)
+                {
+                    int selectedLod = EvaluateLodLevel(entry.Lod.Info, allowCull: false);
+                    if (selectedLod >= 0 && (entry.Lod.LodMask & (1u << selectedLod)) == 0u)
+                    {
+                        _skipLodOtherLevel++;
+                        return false;
+                    }
+                }
+            }
+
+            GameObject go = entry.GameObject;
+            if (go == null || !go.activeInHierarchy)
+            {
+                _skipInactive++;
+                return false;
+            }
+
+            Renderer renderer = entry.Renderer;
+            if (renderer == null || renderer.forceRenderingOff)
+                return false;
+
+            if (hasLod)
+            {
+                _drawnLodEntries++;
+                return true;
+            }
+
+            if (!renderer.enabled)
+            {
+                _skipDisabled++;
+                return false;
+            }
+
+            return true;
+        }
+
+        private int EvaluateLodLevel(LodGroupInfo info, bool allowCull)
+        {
+            if (info.LastFrame == _frameId)
+                return info.CachedSelectedLod;
+
+            info.LastFrame = _frameId;
+
+            uint registeredMask = info.RegisteredLodMask;
+            if (registeredMask == 0u || info.TransitionHeights == null || info.TransitionHeights.Length == 0)
+            {
+                info.CachedSelectedLod = -1;
+                return -1;
+            }
+
+            float screenHeight;
+            if (_orthographic)
+            {
+                screenHeight = info.BaseSize * _orthoLodHeight;
+            }
+            else
+            {
+                Vector3 worldRef;
+                if (info.HasStaticRefPoint)
+                    worldRef = _hasOriginDelta ? info.StaticRefPoint + _originDelta : info.StaticRefPoint;
+                else if (info.Transform != null)
+                    worldRef = info.Transform.TransformPoint(info.LocalReferencePoint);
+                else
+                    worldRef = info.LocalReferencePoint;
+
+                float distance = Mathf.Max(0.01f, (worldRef - _cameraPos).magnitude);
+                screenHeight = info.BaseSize * _lodScaleFactor / distance;
+            }
+
+            float[] heights = info.TransitionHeights;
+            int desired = -1;
+            for (int i = 0; i < heights.Length; i++)
+            {
+                if (screenHeight >= heights[i])
+                {
+                    desired = i;
+                    break;
+                }
+            }
+
+            if (desired < 0)
+            {
+                if (allowCull && screenHeight < heights[heights.Length - 1] * StaticLodCullSafetyFactor)
+                {
+                    info.CachedSelectedLod = -1;
+                    return -1;
+                }
+
+                desired = heights.Length - 1;
+            }
+
+            int selected = ResolveRegisteredLod(registeredMask, desired, heights.Length);
+            if (_collectUnitStats && selected != desired)
+                _lodFallbackGroups++;
+
+            info.CachedSelectedLod = selected;
+            return selected;
+        }
+
+        private static int ResolveRegisteredLod(uint registeredMask, int desired, int levelCount)
+        {
+            if ((registeredMask & (1u << desired)) != 0u)
+                return desired;
+
+            for (int level = desired - 1; level >= 0; level--)
+            {
+                if ((registeredMask & (1u << level)) != 0u)
+                    return level;
+            }
+
+            for (int level = desired + 1; level < levelCount && level < 32; level++)
+            {
+                if ((registeredMask & (1u << level)) != 0u)
+                    return level;
+            }
+
+            return LowestSetBit(registeredMask);
+        }
+
+        private void RecordLodDebugStats(LodGroupInfo info)
+        {
+            if (!_debugSeenLodGroups.Add(info))
+                return;
+
+            _lodGroupCount++;
+            int registeredLevels = CountBits(info.RegisteredLodMask);
+            int totalLevels = CountLevels(info.LodRenderers);
+            if (registeredLevels < totalLevels)
+            {
+                _lodPartialGroups++;
+                if (_lodPartialExampleCount < _lodPartialExamples.Length)
+                {
+                    string name = info.Group != null ? info.Group.name : "<lod>";
+                    _lodPartialExamples[_lodPartialExampleCount++] =
+                        name + " " + registeredLevels + "/" + totalLevels;
+                }
+            }
+        }
+
+        private bool StaticFrustumTest(TargetEntry entry, out Vector3 worldCenter, out float radius)
+        {
+            if (entry.HasStaticCenter && entry.BoundingRadius > 0.0001f)
+            {
+                if (entry.SharesMapOrigin)
+                {
+                    worldCenter = _hasOriginDelta ? entry.StaticCenter + _originDelta : entry.StaticCenter;
+                    radius = entry.BoundingRadius;
+                    return SphereInFrustum(worldCenter, radius * 1.1f);
+                }
+
+                if (entry.Transform != null)
+                {
+                    worldCenter = entry.Transform.TransformPoint(entry.LocalCenter);
+                    radius = entry.BoundingRadius;
+                    return SphereInFrustum(worldCenter, radius * 1.1f);
+                }
+            }
+
+            if (entry.Transform != null && entry.BoundingRadius > 0.0001f)
+            {
+                worldCenter = entry.Transform.TransformPoint(entry.LocalCenter);
+                radius = entry.BoundingRadius;
+                return SphereInFrustum(worldCenter, radius * 1.1f);
+            }
+
+            Renderer renderer = entry.Renderer;
+            if (renderer == null)
+            {
+                worldCenter = Vector3.zero;
+                radius = 0f;
+                return false;
+            }
+
+            Bounds bounds = renderer.bounds;
+            if (bounds.extents.sqrMagnitude <= 0.0001f)
+            {
+                worldCenter = entry.Transform != null ? entry.Transform.position : bounds.center;
+                radius = 0f;
+                return true;
+            }
+
+            worldCenter = bounds.center;
+            radius = bounds.extents.magnitude;
+            return GeometryUtility.TestPlanesAABB(_frustumPlanes, bounds);
         }
 
         private static int CountLevels(Renderer[][] levels)
@@ -409,227 +1350,13 @@ namespace NOVISR.Rendering
             return -1;
         }
 
-        private void AddEntries(IReadOnlyList<TargetEntry> entries)
-        {
-            for (int i = 0; i < entries.Count; i++)
-            {
-                TargetEntry entry = entries[i];
-                if (entry == null)
-                    continue;
-
-                _entryCount++;
-                if (!IsVisible(entry))
-                    continue;
-
-                _visibleCount++;
-                if ((uint)entry.Category < (uint)_visibleByCategory.Length)
-                    _visibleByCategory[(int)entry.Category]++;
-
-                if (_collectUnitStats)
-                    _drawnEntries.Add(entry);
-
-                if (_collectUnitStats && entry.OwnerUnit != null)
-                {
-                    int drawableParts = 0;
-                    for (int p = 0; p < entry.Parts.Length; p++)
-                    {
-                        if (entry.Parts[p].Renderer != null)
-                            drawableParts++;
-                    }
-
-                    _drawnPartsByUnit.TryGetValue(entry.OwnerUnit, out int drawnParts);
-                    _drawnPartsByUnit[entry.OwnerUnit] = drawnParts + drawableParts;
-                }
-
-                Matrix4x4 matrix = entry.Transform.localToWorldMatrix;
-
-                for (int p = 0; p < entry.Parts.Length; p++)
-                {
-                    SolidPart part = entry.Parts[p];
-                    if (part.Renderer == null)
-                        continue;
-
-                    AddPart(part, entry.Category, matrix, entry.OwnerUnit != null);
-                }
-            }
-        }
-
-        private bool IsVisible(TargetEntry entry)
-        {
-            Renderer renderer = entry.Renderer;
-            if (renderer == null || renderer.forceRenderingOff)
-                return Skip("force");
-
-            if (_cockpitUnit != null && entry.OwnerUnit == _cockpitUnit)
-            {
-                _skipCockpit++;
-                return Skip("cockpit");
-            }
-
-            if ((_cullingMask & entry.LayerBit) == 0)
-            {
-                _skipLayer++;
-                return Skip("layer");
-            }
-
-            if (!renderer.gameObject.activeInHierarchy)
-            {
-                _skipInactive++;
-                return Skip("inactive");
-            }
-
-            if (entry.Lod.Info != null && entry.Lod.LodMask != 0u)
-            {
-                // Faction-owned units/buildings draw every registered LOD level.
-                // Their LOD meshes share one silhouette, so the union is still a
-                // single object; this removes any dependence on which level Unity
-                // selects (or which level's materials survived classification).
-                if (entry.OwnerUnit != null)
-                {
-                    if (_ignoreUnityVisibility)
-                        return true;
-
-                    if (!UnitInFrustum(entry.OwnerUnit, entry))
-                    {
-                        _skipFrustum++;
-                        return Skip("frustum");
-                    }
-
-                    _drawnLodEntries++;
-                    return true;
-                }
-
-                if (!_preferredLods.TryGetValue(entry.Lod.Info, out int preferredLod))
-                    return Skip("lod-nogroup");
-
-                if ((entry.Lod.LodMask & (1u << preferredLod)) == 0u)
-                {
-                    _skipLodOtherLevel++;
-                    return Skip("lod-otherlevel");
-                }
-
-                // Never ask Renderer.enabled here: Unity selects LOD levels with an
-                // internal per-camera visibility flag and may disable this renderer
-                // while another level is on screen. Draw the chosen level whenever
-                // the group is inside the frustum.
-                if (_ignoreUnityVisibility)
-                    return true;
-
-                if (!renderer.enabled && !HasVisibleLevel(entry.Lod.Info))
-                {
-                    // The whole group is culled by Unity at this distance; drawing
-                    // it would add mask for geometry the game does not render.
-                    _skipDisabled++;
-                    return Skip("lod-culled");
-                }
-
-                if (!FrustumTest(entry))
-                {
-                    _skipFrustum++;
-                    return Skip("frustum");
-                }
-
-                _drawnLodEntries++;
-                return true;
-            }
-
-            if (!renderer.enabled)
-            {
-                _skipDisabled++;
-                return Skip("disabled");
-            }
-
-            if (_ignoreUnityVisibility)
-                return true;
-
-            if (entry.OwnerUnit != null)
-            {
-                if (!UnitInFrustum(entry.OwnerUnit, entry))
-                {
-                    _skipFrustum++;
-                    return Skip("frustum");
-                }
-
-                return true;
-            }
-
-            if (!FrustumTest(entry))
-            {
-                _skipFrustum++;
-                return Skip("frustum");
-            }
-
-            return true;
-        }
-
-        private static bool Skip(string reason)
-        {
-            return false;
-        }
-
-        private static bool HasVisibleLevel(LodGroupInfo info)
-        {
-            Renderer[][] levels = info.LodRenderers;
-            if (levels == null)
-                return false;
-
-            for (int i = 0; i < levels.Length; i++)
-            {
-                Renderer[] renderers = levels[i];
-                if (renderers == null)
-                    continue;
-
-                for (int r = 0; r < renderers.Length; r++)
-                {
-                    Renderer renderer = renderers[r];
-                    if (renderer != null && renderer.isVisible)
-                        return true;
-                }
-            }
-
-            return false;
-        }
-
-        /// <summary>
-        /// Frustum test that does not depend on Unity's per-camera visibility flags.
-        /// Mesh renderers use the cheap precomputed sphere; skinned and
-        /// static-batched renderers fall back to Renderer.bounds.
-        /// </summary>
-        private bool FrustumTest(TargetEntry entry)
-        {
-            if (entry.Transform != null && entry.BoundingRadius > 0.0001f)
-            {
-                Vector3 center = entry.Transform.TransformPoint(entry.LocalCenter);
-                float radius = entry.BoundingRadius;
-                for (int i = 0; i < _frustumPlanes.Length; i++)
-                {
-                    if (_frustumPlanes[i].GetDistanceToPoint(center) < -radius)
-                        return false;
-                }
-
-                return true;
-            }
-
-            Renderer renderer = entry.Renderer;
-            if (renderer == null)
-                return false;
-
-            Bounds bounds = renderer.bounds;
-            if (bounds.extents.sqrMagnitude <= 0.0001f)
-                return true;
-
-            return GeometryUtility.TestPlanesAABB(_frustumPlanes, bounds);
-        }
-
-        private void AddPart(SolidPart part, VisrCategory category, Matrix4x4 matrix, bool unitOwned)
+        private void AddIndirectPart(
+            SolidPart part,
+            VisrCategory category,
+            in Matrix4x4 matrix,
+            bool unitOwned)
         {
             _partCount++;
-
-            if (matrix.lossyScale.sqrMagnitude <= 0.0000001f)
-            {
-                _skippedDegenerateMatrix++;
-                return;
-            }
 
             if (part.Mesh == null)
             {
@@ -639,13 +1366,125 @@ namespace NOVISR.Rendering
                     Submesh = part.Submesh,
                     Category = category,
                     UnitOwned = unitOwned,
+                    DoubleSided = part.DoubleSided,
                 });
                 return;
             }
 
-            int meshId = part.Mesh.GetInstanceID();
-            AddToBatch(_batches, _activeBatches, new BatchKey(meshId, part.Submesh, (int)category),
-                part.Mesh, part.Submesh, category, matrix, unitOwned);
+            IndirectBatchKey key = new IndirectBatchKey(part.MeshId, part.Submesh, part.DoubleSided);
+            if (!_indirectBatches.TryGetValue(key, out IndirectBatch batch))
+            {
+                batch = new IndirectBatch
+                {
+                    Mesh = part.Mesh,
+                    Submesh = part.Submesh,
+                    SubmeshCount = part.SubmeshCount,
+                    DoubleSided = part.DoubleSided,
+                };
+                _indirectBatches.Add(key, batch);
+            }
+
+            batch.Instances.Add(new GpuInstanceData
+            {
+                Row0 = new Vector4(matrix.m00, matrix.m01, matrix.m02, matrix.m03),
+                Row1 = new Vector4(matrix.m10, matrix.m11, matrix.m12, matrix.m13),
+                Row2 = new Vector4(matrix.m20, matrix.m21, matrix.m22, matrix.m23),
+                Category = (uint)category,
+                UnitOwned = unitOwned ? 1u : 0u,
+            });
+
+            if (!batch.Active)
+            {
+                batch.Active = true;
+                _activeIndirectBatches.Add(batch);
+            }
+        }
+
+        internal int PackIndirectInstances(List<IndirectBatchDesc> descs, ref GpuInstanceData[] instancesBuffer)
+        {
+            descs.Clear();
+            int total = 0;
+            for (int i = 0; i < _activeIndirectBatches.Count; i++)
+                total += _activeIndirectBatches[i].Instances.Count;
+
+            if (total <= 0)
+                return 0;
+
+            if (instancesBuffer == null || instancesBuffer.Length < total)
+                instancesBuffer = new GpuInstanceData[Math.Max(4096, Mathf.NextPowerOfTwo(total))];
+
+            int offset = 0;
+            for (int b = 0; b < _activeIndirectBatches.Count; b++)
+            {
+                IndirectBatch batch = _activeIndirectBatches[b];
+                int count = batch.Instances.Count;
+                if (count <= 0)
+                    continue;
+
+                if (batch.Mesh == null)
+                {
+                    _skippedNullMesh += count;
+                    continue;
+                }
+
+                if (batch.Submesh < 0 || batch.Submesh >= batch.SubmeshCount)
+                {
+                    _skippedBadSubmesh += count;
+                    continue;
+                }
+
+                uint batchIdx = (uint)descs.Count;
+                descs.Add(new IndirectBatchDesc
+                {
+                    Mesh = batch.Mesh,
+                    Submesh = batch.Submesh,
+                    DoubleSided = batch.DoubleSided,
+                    BaseOffset = offset,
+                    Count = count,
+                });
+
+                batch.Instances.CopyTo(0, instancesBuffer, offset, count);
+                for (int k = 0; k < count; k++)
+                    instancesBuffer[offset + k].BatchIndex = batchIdx;
+                offset += count;
+            }
+
+            return offset;
+        }
+
+        private void AddPart(
+            SolidPart part,
+            VisrCategory category,
+            in Matrix4x4 matrix,
+            bool unitOwned,
+            List<Batch> activeList)
+        {
+            _partCount++;
+
+            if (part.Mesh == null)
+            {
+                _directDraws.Add(new DirectDraw
+                {
+                    Renderer = part.Renderer,
+                    Submesh = part.Submesh,
+                    Category = category,
+                    UnitOwned = unitOwned,
+                    DoubleSided = part.DoubleSided,
+                });
+                return;
+            }
+
+            AddToBatch(
+                _batches,
+                activeList,
+                new BatchKey(part.MeshId, part.Submesh, (int)category, unitOwned, part.DoubleSided),
+                part.Mesh,
+                part.Submesh,
+                part.SubmeshCount,
+                category,
+                matrix,
+                unitOwned,
+                part.DoubleSided);
         }
 
         private static void AddToBatch(
@@ -654,9 +1493,11 @@ namespace NOVISR.Rendering
             BatchKey key,
             Mesh mesh,
             int submesh,
+            int submeshCount,
             VisrCategory category,
-            Matrix4x4 matrix,
-            bool unitOwned)
+            in Matrix4x4 matrix,
+            bool unitOwned,
+            bool doubleSided)
         {
             if (!table.TryGetValue(key, out Batch batch))
             {
@@ -664,8 +1505,10 @@ namespace NOVISR.Rendering
                 {
                     Mesh = mesh,
                     Submesh = submesh,
+                    SubmeshCount = submeshCount,
                     Category = category,
                     UnitOwned = unitOwned,
+                    DoubleSided = doubleSided,
                 };
                 table.Add(key, batch);
             }
@@ -679,49 +1522,14 @@ namespace NOVISR.Rendering
             }
         }
 
-        internal void DrawUnitMask(CommandBuffer cmd, Material[] maskMaterials)
+        internal void DrawUnitMask(CommandBuffer cmd, Material[] probeMaterials)
         {
-            if (maskMaterials == null)
+            if (probeMaterials == null)
                 return;
 
-            for (int i = 0; i < _activeBatches.Count; i++)
-            {
-                Batch batch = _activeBatches[i];
-                if (!batch.UnitOwned)
-                    continue;
-
-                if (batch.Mesh == null)
-                {
-                    _skippedNullMesh++;
-                    continue;
-                }
-
-                if (batch.Submesh < 0 || batch.Submesh >= batch.Mesh.subMeshCount)
-                {
-                    _skippedBadSubmesh++;
-                    continue;
-                }
-
-                Material material = maskMaterials[(int)batch.Category];
-                if (material == null)
-                    continue;
-
-                int count = batch.Matrices.Count;
-                if (count <= 0)
-                    continue;
-
-                if (count == 1)
-                {
-                    cmd.DrawMesh(batch.Mesh, batch.Matrices[0], material, batch.Submesh, 0);
-                    continue;
-                }
-
-                if (batch.Buffer == null || batch.Buffer.Length < count)
-                    batch.Buffer = new Matrix4x4[Mathf.NextPowerOfTwo(count)];
-
-                batch.Matrices.CopyTo(batch.Buffer, 0);
-                EmitInstanced(cmd, batch.Mesh, batch.Submesh, material, batch.Buffer, count);
-            }
+            DrawBatchList(cmd, _activeNearBatches, probeMaterials, null, unitOnly: true);
+            DrawBatchList(cmd, _activeMidBatches, probeMaterials, null, unitOnly: true);
+            DrawBatchList(cmd, _activeFarBatches, probeMaterials, null, unitOnly: true);
 
             for (int i = 0; i < _directDraws.Count; i++)
             {
@@ -729,7 +1537,7 @@ namespace NOVISR.Rendering
                 if (!draw.UnitOwned || draw.Renderer == null)
                     continue;
 
-                Material material = maskMaterials[(int)draw.Category];
+                Material material = probeMaterials[(int)draw.Category];
                 if (material == null)
                     continue;
 
@@ -737,59 +1545,140 @@ namespace NOVISR.Rendering
             }
         }
 
-        internal void DrawCombined(CommandBuffer cmd, Material[] depthMaterials)
+        internal void DrawCombined(CommandBuffer cmd, Material[] depthMaterials, Material[] depthMaterialsCullOff)
         {
             if (depthMaterials == null)
                 return;
 
-            for (int i = 0; i < _activeBatches.Count; i++)
-            {
-                Batch batch = _activeBatches[i];
-                if (batch.Mesh == null)
-                {
-                    _skippedNullMesh++;
-                    continue;
-                }
+            // Terrain -> Near -> Mid -> Far so hardware Early-Z rejects distant
+            // cities and units occluded by hills or nearby buildings.
+            DrawBatchList(cmd, _activeTerrainBatches, depthMaterials, depthMaterialsCullOff, unitOnly: false);
+            DrawBatchList(cmd, _activeNearBatches, depthMaterials, depthMaterialsCullOff, unitOnly: false);
+            DrawBatchList(cmd, _activeMidBatches, depthMaterials, depthMaterialsCullOff, unitOnly: false);
+            DrawBatchList(cmd, _activeFarBatches, depthMaterials, depthMaterialsCullOff, unitOnly: false);
 
-                if (batch.Submesh < 0 || batch.Submesh >= batch.Mesh.subMeshCount)
-                {
-                    _skippedBadSubmesh++;
-                    continue;
-                }
+            DrawDirectDraws(cmd, depthMaterials, depthMaterialsCullOff);
+        }
 
-                Material material = depthMaterials[(int)batch.Category];
-                if (material == null)
-                    continue;
+        internal void DrawPhase1Occluders(CommandBuffer cmd, Material[] depthMaterials, Material[] depthMaterialsCullOff)
+        {
+            if (depthMaterials == null)
+                return;
 
-                int count = batch.Matrices.Count;
-                if (count <= 0)
-                    continue;
+            DrawBatchList(cmd, _activeTerrainBatches, depthMaterials, depthMaterialsCullOff, unitOnly: false);
+            DrawBatchList(cmd, _activeNearBatches, depthMaterials, depthMaterialsCullOff, unitOnly: false);
+            DrawDirectDraws(cmd, depthMaterials, depthMaterialsCullOff);
+        }
 
-                if (count == 1)
-                {
-                    cmd.DrawMesh(batch.Mesh, batch.Matrices[0], material, batch.Submesh, 0);
-                    continue;
-                }
-
-                if (batch.Buffer == null || batch.Buffer.Length < count)
-                    batch.Buffer = new Matrix4x4[Mathf.NextPowerOfTwo(count)];
-
-                batch.Matrices.CopyTo(batch.Buffer, 0);
-                EmitInstanced(cmd, batch.Mesh, batch.Submesh, material, batch.Buffer, count);
-            }
-
+        private void DrawDirectDraws(CommandBuffer cmd, Material[] depthMaterials, Material[] depthMaterialsCullOff)
+        {
             for (int i = 0; i < _directDraws.Count; i++)
             {
                 DirectDraw draw = _directDraws[i];
                 if (draw.Renderer == null)
                     continue;
 
-                Material material = depthMaterials[(int)draw.Category];
+                Material[] set = draw.DoubleSided && depthMaterialsCullOff != null
+                    ? depthMaterialsCullOff
+                    : depthMaterials;
+                Material material = set[(int)draw.Category];
                 if (material == null)
                     continue;
 
                 cmd.DrawRenderer(draw.Renderer, material, draw.Submesh, 0);
             }
+        }
+
+        internal void DrawCockpitMainMask(CommandBuffer cmd, Material cullBack, Material cullOff)
+        {
+            DrawSingleMaterialList(cmd, _activeCockpitMainBatches, _cockpitMainDirectDraws, cullBack, cullOff);
+        }
+
+        internal void DrawCockpitOverlayMask(CommandBuffer cmd, Material cullBack, Material cullOff)
+        {
+            DrawSingleMaterialList(cmd, _activeCockpitOverlayBatches, _cockpitOverlayDirectDraws, cullBack, cullOff);
+        }
+
+        private void DrawSingleMaterialList(
+            CommandBuffer cmd,
+            List<Batch> batches,
+            List<DirectDraw> directDraws,
+            Material cullBack,
+            Material cullOff)
+        {
+            if (cullBack == null)
+                return;
+
+            for (int i = 0; i < batches.Count; i++)
+            {
+                Batch batch = batches[i];
+                Material mat = batch.DoubleSided && cullOff != null ? cullOff : cullBack;
+                EmitBatch(cmd, batch, mat);
+            }
+
+            for (int i = 0; i < directDraws.Count; i++)
+            {
+                DirectDraw draw = directDraws[i];
+                if (draw.Renderer == null)
+                    continue;
+                Material mat = draw.DoubleSided && cullOff != null ? cullOff : cullBack;
+                cmd.DrawRenderer(draw.Renderer, mat, draw.Submesh, 0);
+            }
+        }
+
+        private void DrawBatchList(
+            CommandBuffer cmd,
+            List<Batch> batches,
+            Material[] defaultMaterials,
+            Material[] cullOffMaterials,
+            bool unitOnly)
+        {
+            for (int i = 0; i < batches.Count; i++)
+            {
+                Batch batch = batches[i];
+                if (unitOnly && !batch.UnitOwned)
+                    continue;
+
+                Material[] set = batch.DoubleSided && cullOffMaterials != null
+                    ? cullOffMaterials
+                    : defaultMaterials;
+                Material material = set[(int)batch.Category];
+                EmitBatch(cmd, batch, material);
+            }
+        }
+
+        private void EmitBatch(CommandBuffer cmd, Batch batch, Material material)
+        {
+            if (material == null)
+                return;
+
+            if (batch.Mesh == null)
+            {
+                _skippedNullMesh++;
+                return;
+            }
+
+            if (batch.Submesh < 0 || batch.Submesh >= batch.SubmeshCount)
+            {
+                _skippedBadSubmesh++;
+                return;
+            }
+
+            int count = batch.Matrices.Count;
+            if (count <= 0)
+                return;
+
+            if (count == 1)
+            {
+                cmd.DrawMesh(batch.Mesh, batch.Matrices[0], material, batch.Submesh, 0);
+                return;
+            }
+
+            if (batch.Buffer == null || batch.Buffer.Length < count)
+                batch.Buffer = new Matrix4x4[Mathf.NextPowerOfTwo(count)];
+
+            batch.Matrices.CopyTo(batch.Buffer, 0);
+            EmitInstanced(cmd, batch.Mesh, batch.Submesh, material, batch.Buffer, count);
         }
 
         private void EmitInstanced(CommandBuffer cmd, Mesh mesh, int submesh, Material material, Matrix4x4[] buffer, int count)

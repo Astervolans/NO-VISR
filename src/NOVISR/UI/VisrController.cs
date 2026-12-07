@@ -21,7 +21,7 @@ namespace NOVISR.UI
         // Display-space approximations of the linear colours in
         // Composite.shader's DebugColorOf(). Keep the order in sync with
         // VisrCategory (None/sky, no-mask, Terrain, Static, Building F/E/N,
-        // Unit F/E/N, Water).
+        // Unit Air/Sea/Ground F/E, Unit Neutral, Water).
         private static readonly string[] DebugLabels =
         {
             "None / sky",
@@ -31,8 +31,12 @@ namespace NOVISR.UI
             "Building friendly",
             "Building enemy",
             "Building neutral",
-            "Unit friendly",
-            "Unit enemy",
+            "Air friendly",
+            "Air enemy",
+            "Sea friendly",
+            "Sea enemy",
+            "Ground friendly",
+            "Ground enemy",
             "Unit neutral",
             "Water",
         };
@@ -46,11 +50,20 @@ namespace NOVISR.UI
             new Color(0.00f, 0.53f, 0.95f, 1f),
             new Color(0.95f, 0.00f, 0.00f, 1f),
             new Color(0.70f, 0.70f, 0.70f, 1f),
+            new Color(0.35f, 0.95f, 1.00f, 1f),
+            new Color(1.00f, 0.45f, 0.25f, 1f),
             new Color(0.00f, 0.95f, 0.62f, 1f),
-            new Color(1.00f, 0.53f, 0.00f, 1f),
+            new Color(1.00f, 0.55f, 0.00f, 1f),
+            new Color(0.45f, 1.00f, 0.45f, 1f),
+            new Color(1.00f, 0.72f, 0.15f, 1f),
             new Color(0.95f, 0.95f, 0.85f, 1f),
             new Color(0.00f, 0.32f, 0.90f, 1f),
         };
+
+        private void Start()
+        {
+            ConfigMenuPatch.TryInstall(Plugin.HarmonyInstance);
+        }
 
         private void Update()
         {
@@ -71,8 +84,7 @@ namespace NOVISR.UI
                 state.Set(true);
             }
 
-            KeyboardShortcut shortcut = config.ToggleKey.Value;
-            if (shortcut.IsDown() && IsInputAvailable())
+            if (VisrKeybind.IsToggleDown() && IsInputAvailable())
             {
                 state.Toggle();
                 return;

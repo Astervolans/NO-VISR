@@ -14,6 +14,19 @@ namespace NOVISR.Targets
         /// </summary>
         internal static SolidPart[] BuildParts(Renderer renderer, SolidClassifier classifier)
         {
+            return BuildPartsCore(renderer, classifier, ownAircraft: false);
+        }
+
+        internal static SolidPart[] BuildOwnAircraftParts(Renderer renderer, SolidClassifier classifier)
+        {
+            if (SolidClassifier.IsOwnAircraftGlassRenderer(renderer))
+                return null;
+
+            return BuildPartsCore(renderer, classifier, ownAircraft: true);
+        }
+
+        private static SolidPart[] BuildPartsCore(Renderer renderer, SolidClassifier classifier, bool ownAircraft)
+        {
             if (renderer == null || classifier == null)
                 return null;
 
@@ -25,6 +38,8 @@ namespace NOVISR.Targets
                 return null;
 
             Mesh mesh = null;
+            int meshId = 0;
+            int submeshCount = 0;
             int count;
 
             if (renderer is MeshRenderer)
@@ -42,7 +57,9 @@ namespace NOVISR.Targets
                         return null;
 
                     mesh = filter.sharedMesh;
-                    count = Math.Min(mesh.subMeshCount, materials.Length);
+                    meshId = mesh.GetInstanceID();
+                    submeshCount = mesh.subMeshCount;
+                    count = Math.Min(submeshCount, materials.Length);
                 }
             }
             else if (renderer is SkinnedMeshRenderer skinned)
@@ -60,16 +77,22 @@ namespace NOVISR.Targets
             if (count <= 0)
                 return null;
 
+            Vector3 scale = renderer.transform.lossyScale;
+            bool invertedWinding = (scale.x * scale.y * scale.z) < 0f;
+
             List<SolidPart> parts = null;
             for (int i = 0; i < count; i++)
             {
-                if (!classifier.IsSolid(materials[i]))
+                Material material = materials[i];
+                bool solid = ownAircraft ? classifier.IsOwnAircraftSolid(material) : classifier.IsSolid(material);
+                if (!solid)
                     continue;
 
                 if (parts == null)
                     parts = new List<SolidPart>(count);
 
-                parts.Add(new SolidPart(renderer, mesh, i));
+                bool doubleSided = invertedWinding || classifier.IsDoubleSided(material);
+                parts.Add(new SolidPart(renderer, mesh, meshId, i, submeshCount, doubleSided));
             }
 
             return parts?.ToArray();
