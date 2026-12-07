@@ -3,6 +3,12 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.38 — 2026-12-07
+
+### Fixed
+- **Fixed unstable unit rendering with default settings**: Restored safe default values `UnitMinDetailPixels = 0`, `UnitMaxDistance = 0`, and `MinDetailPixels = 1.2` in [VisrConfig](src/NOVISR/Core/VisrConfig.cs) (keep `UnitMinDetailPixels = 0` so `2–6 km` vehicles/aircraft do not pop when FOV or distance changes).
+- **Fixed Hi-Z indirect args buffer stride mismatch & widened edge safety margin**: Changed `_argsCpu` in [HiZCuller](src/NOVISR/Rendering/HiZCuller.cs) to `DrawIndexedArgs[]` matching the 20-byte `GraphicsBuffer` stride 1:1 (fixing out-of-range buffer uploads when `indBatches >= 103`), widened conservative Hi-Z UV padding to `1.0` texel in [HiZCulling.compute](unity/Assets/NOVISR/HiZCulling.compute) with `DepthBiasMetres = 1.5f`, and cached `_unitMaxDist` per frame in [FrameBatcher](src/NOVISR/Rendering/FrameBatcher.cs).
+
 ## 0.2.37 — 2026-12-07
 
 ### Added & Changed

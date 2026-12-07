@@ -25,6 +25,16 @@ namespace NOVISR.Rendering
         internal Vector4 MaxPad;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct DrawIndexedArgs
+    {
+        internal uint IndexCountPerInstance;
+        internal uint InstanceCount;
+        internal uint StartIndexLocation;
+        internal uint BaseVertexLocation;
+        internal uint StartInstanceLocation;
+    }
+
     internal struct IndirectBatchDesc
     {
         internal Mesh Mesh;
@@ -43,7 +53,7 @@ namespace NOVISR.Rendering
         private const int InitialInstanceCapacity = 4096;
         private const int InitialBatchCapacity = 512;
         private const int ArgsStrideBytes = 20;
-        private const float DepthBiasMetres = 0.75f;
+        private const float DepthBiasMetres = 1.5f;
 
         private readonly ComputeShader _cs;
         private readonly int _kMip0;
@@ -65,7 +75,7 @@ namespace NOVISR.Rendering
 
         private GpuBatchBounds[] _boundsCpu = new GpuBatchBounds[InitialBatchCapacity];
         private uint[] _baseOffsetsCpu = new uint[InitialBatchCapacity];
-        private uint[] _argsCpu = new uint[InitialBatchCapacity * 5];
+        private DrawIndexedArgs[] _argsCpu = new DrawIndexedArgs[InitialBatchCapacity];
 
         private bool _readbackPending;
         private int _lastReadbackFrame = -120;
@@ -123,7 +133,7 @@ namespace NOVISR.Rendering
             cmd.SetBufferData(_instancesBuffer, instances, 0, 0, instanceCount);
             cmd.SetBufferData(_batchBoundsBuffer, _boundsCpu, 0, 0, batchCount);
             cmd.SetBufferData(_batchBaseOffsetsBuffer, _baseOffsetsCpu, 0, 0, batchCount);
-            cmd.SetBufferData(_argsBuffer, _argsCpu, 0, 0, batchCount * 5);
+            cmd.SetBufferData(_argsBuffer, _argsCpu, 0, 0, batchCount);
 
             bool sampleDebug = enableDebugStats && !_readbackPending &&
                                Time.frameCount - _lastReadbackFrame >= 60;
@@ -148,7 +158,7 @@ namespace NOVISR.Rendering
             for (int b = 0; b < batchCount; b++)
             {
                 IndirectBatchDesc desc = batches[b];
-                if (desc.Count <= 0 || desc.Mesh == null || _argsCpu[b * 5] == 0u)
+                if (desc.Count <= 0 || desc.Mesh == null || _argsCpu[b].IndexCountPerInstance == 0u)
                     continue;
 
                 Material material = desc.DoubleSided && cullOffMaterial != null
@@ -167,23 +177,21 @@ namespace NOVISR.Rendering
                 _baseOffsetsCpu[b] = (uint)desc.BaseOffset;
 
                 Mesh mesh = desc.Mesh;
-                int baseArg = b * 5;
                 if (mesh == null || desc.Submesh < 0 || desc.Submesh >= mesh.subMeshCount)
                 {
-                    _argsCpu[baseArg] = 0u;
-                    _argsCpu[baseArg + 1] = 0u;
-                    _argsCpu[baseArg + 2] = 0u;
-                    _argsCpu[baseArg + 3] = 0u;
-                    _argsCpu[baseArg + 4] = 0u;
+                    _argsCpu[b] = default;
                     _boundsCpu[b] = new GpuBatchBounds { MaxPad = new Vector4(0f, 0f, 0f, 1f) };
                     continue;
                 }
 
-                _argsCpu[baseArg] = mesh.GetIndexCount(desc.Submesh);
-                _argsCpu[baseArg + 1] = 0u;
-                _argsCpu[baseArg + 2] = mesh.GetIndexStart(desc.Submesh);
-                _argsCpu[baseArg + 3] = mesh.GetBaseVertex(desc.Submesh);
-                _argsCpu[baseArg + 4] = 0u;
+                _argsCpu[b] = new DrawIndexedArgs
+                {
+                    IndexCountPerInstance = mesh.GetIndexCount(desc.Submesh),
+                    InstanceCount = 0u,
+                    StartIndexLocation = mesh.GetIndexStart(desc.Submesh),
+                    BaseVertexLocation = mesh.GetBaseVertex(desc.Submesh),
+                    StartInstanceLocation = 0u,
+                };
 
                 Bounds bounds = mesh.bounds;
                 Vector3 extents = bounds.extents;
@@ -317,7 +325,7 @@ namespace NOVISR.Rendering
 
                 _boundsCpu = new GpuBatchBounds[newCap];
                 _baseOffsetsCpu = new uint[newCap];
-                _argsCpu = new uint[newCap * 5];
+                _argsCpu = new DrawIndexedArgs[newCap];
                 _batchCapacity = newCap;
             }
 

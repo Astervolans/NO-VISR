@@ -211,14 +211,14 @@ namespace NOVISR.Core
             BuildingMaxDistance = file.Bind("6. Performance", "BuildingMaxDistance", 30000f,
                 Desc("Maximum distance (metres) for buildings and scenery. Terrain, aircraft, ships and missiles are unaffected. 0 = unlimited (no distance cull).", 90,
                     new AcceptableValueRange<float>(0f, 50000f)));
-            MinDetailPixels = file.Bind("6. Performance", "MinDetailPixels", 2.5f,
+            MinDetailPixels = file.Bind("6. Performance", "MinDetailPixels", 1.2f,
                 Desc("Minimum projected radius (pixels) for static clutter props and scenery (units and buildings are unaffected). 0 = disable pixel culling.", 80,
                     new AcceptableValueRange<float>(0f, 6f)));
-            UnitMaxDistance = file.Bind("6. Performance", "UnitMaxDistance", 40000f,
+            UnitMaxDistance = file.Bind("6. Performance", "UnitMaxDistance", 0f,
                 Desc("Maximum distance (metres) for mobile units (aircraft, vehicles, ships). 0 = unlimited.", 75,
                     new AcceptableValueRange<float>(0f, 100000f)));
-            UnitMinDetailPixels = file.Bind("6. Performance", "UnitMinDetailPixels", 2.5f,
-                Desc("Minimum projected radius (pixels) for mobile units and buildings. 0 = disable pixel culling.", 70,
+            UnitMinDetailPixels = file.Bind("6. Performance", "UnitMinDetailPixels", 0f,
+                Desc("Minimum projected radius (pixels) for mobile units and buildings (may cause medium-range units to pop when zooming; keep 0 for stability). 0 = disable pixel culling.", 70,
                     new AcceptableValueRange<float>(0f, 6f)));
 
             // -- 99. Debug -------------------------------------------------

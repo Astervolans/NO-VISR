@@ -209,6 +209,7 @@ namespace NOVISR.Rendering
         private float _propMaxDistSq;
         private float _buildingMaxDist;
         private float _buildingMaxDistSq;
+        private float _unitMaxDist;
         private float _unitMaxDistSq;
         private bool _useCone;
         private float _coneCos;
@@ -412,7 +413,8 @@ namespace NOVISR.Rendering
             _buildingMaxDist = buildingMax > 1f ? buildingMax : 0f;
             _buildingMaxDistSq = _buildingMaxDist * _buildingMaxDist;
             float unitMax = config.UnitMaxDistance.Value;
-            _unitMaxDistSq = unitMax > 1f ? unitMax * unitMax : 0f;
+            _unitMaxDist = unitMax > 1f ? unitMax : 0f;
+            _unitMaxDistSq = _unitMaxDist * _unitMaxDist;
 
             _useCone = false;
             if (!ignoreUnityVisibility && !_orthographic &&
@@ -573,7 +575,7 @@ namespace NOVISR.Rendering
                     }
                     else if (!group.IsStaticUnit && _unitMaxDistSq > 0f && distSq > _unitMaxDistSq)
                     {
-                        float maxR = _unitMaxDistSq > 0f ? Mathf.Sqrt(_unitMaxDistSq) + group.BoundRadius : 0f;
+                        float maxR = _unitMaxDist + group.BoundRadius;
                         if (distSq > maxR * maxR)
                         {
                             _entryCount += group.Entries.Length;

@@ -90,7 +90,7 @@
 
 ---
 
-## 默认配置一览（`0.2.37`）
+## 默认配置一览（`0.2.38`）
 
 | 分组 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -110,8 +110,8 @@
 | | `CenterLimitCockpitOverlay` / `Opacity` | `true` / `0.23` | 座舱视角透视本机非玻璃部位叠加开关与不透明度 |
 | `6. Performance` | `HiZOcclusionCulling` | `false` | 可选 GPU Hi-Z 遮挡剔除（跳过被地形和近景遮挡的远景实例） |
 | | `PropMaxDistance` / `BuildingMaxDistance` | `30000` / `30000` | 静态杂物 / 建筑与景物最大距离（米，`0 = 不限制`） |
-| | `MinDetailPixels` | `2.5` | 静态杂物 / 景物最小投影像素半径（`0 = 关闭`） |
-| | `UnitMaxDistance` / `UnitMinDetailPixels` | `40000` / `2.5` | 活动单位最大距离与最小投影像素半径 |
+| | `MinDetailPixels` | `1.2` | 静态杂物 / 景物最小投影像素半径（`0 = 关闭`） |
+| | `UnitMaxDistance` / `UnitMinDetailPixels` | `0` / `0` | 活动单位最大距离与最小投影像素半径（默认关闭以保证目标稳定可见） |
 | `99. Debug` | `MaskDebug` / `MaskAll` / `ForceUnits` / `ExperimentalConeCulling` | `false` | 调试视图、强制重绘与实验性圆锥裁剪 |
 | | `ExportUnitsKey` | `F8` | 导出当前场景注册单位清单 |
 
