@@ -14,18 +14,18 @@ namespace NOVISR.Targets
         /// </summary>
         internal static SolidPart[] BuildParts(Renderer renderer, SolidClassifier classifier)
         {
-            return BuildPartsCore(renderer, classifier, ownAircraft: false);
+            return BuildPartsCore(renderer, classifier, ownAircraft: false, forceScreenSolid: false);
         }
 
-        internal static SolidPart[] BuildOwnAircraftParts(Renderer renderer, SolidClassifier classifier)
+        internal static SolidPart[] BuildOwnAircraftParts(Renderer renderer, SolidClassifier classifier, bool forceScreenSolid = false)
         {
             if (SolidClassifier.IsOwnAircraftGlassRenderer(renderer))
                 return null;
 
-            return BuildPartsCore(renderer, classifier, ownAircraft: true);
+            return BuildPartsCore(renderer, classifier, ownAircraft: true, forceScreenSolid: forceScreenSolid);
         }
 
-        private static SolidPart[] BuildPartsCore(Renderer renderer, SolidClassifier classifier, bool ownAircraft)
+        private static SolidPart[] BuildPartsCore(Renderer renderer, SolidClassifier classifier, bool ownAircraft, bool forceScreenSolid)
         {
             if (renderer == null || classifier == null)
                 return null;
@@ -84,7 +84,11 @@ namespace NOVISR.Targets
             for (int i = 0; i < count; i++)
             {
                 Material material = materials[i];
-                bool solid = ownAircraft ? classifier.IsOwnAircraftSolid(material) : classifier.IsSolid(material);
+                bool solid;
+                if (forceScreenSolid)
+                    solid = material != null && !SolidClassifier.IsOwnAircraftGlassMaterial(material);
+                else
+                    solid = ownAircraft ? classifier.IsOwnAircraftSolid(material) : classifier.IsSolid(material);
                 if (!solid)
                     continue;
 

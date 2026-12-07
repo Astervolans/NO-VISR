@@ -28,7 +28,7 @@ namespace NOVISR.Rendering
         private const float StaticLodCullSafetyFactor = 0.85f;
         private const float NearDistSq = 1500f * 1500f;
         private const float MidDistSq = 10000f * 10000f;
-        private const float CockpitExtraScanInterval = 0.25f;
+        private const float CockpitExtraScanInterval = 0.5f;
 
         private static readonly FieldInfo AircraftCanopiesField =
             typeof(Aircraft).GetField("canopies", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
@@ -36,10 +36,16 @@ namespace NOVISR.Rendering
             typeof(Canopy).GetField("glassRenderers", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         private static readonly FieldInfo AircraftCockpitRenderersField =
             typeof(Aircraft).GetField("cockpitRenderers", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo AircraftExteriorRenderersField =
+            typeof(Aircraft).GetField("exteriorRenderers", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         private static readonly FieldInfo AircraftCockpitPartField =
             typeof(Aircraft).GetField("cockpit", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo AircraftPilotsField =
+            typeof(Aircraft).GetField("pilots", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         private static readonly FieldInfo CockpitAircraftField =
             typeof(Cockpit).GetField("aircraft", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo CockpitTacScreenRenderField =
+            typeof(Cockpit).GetField("tacScreenRender", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 
         private readonly struct BatchKey : IEquatable<BatchKey>
         {
@@ -711,6 +717,22 @@ namespace NOVISR.Rendering
             }
 
             Unit unit = group.Unit;
+            if (unit != null)
+            {
+                CollectCockpitExtraHierarchy(unit.transform, classifier);
+
+                List<UnitPart> unitParts = unit.partLookup;
+                if (unitParts != null)
+                {
+                    for (int i = 0; i < unitParts.Count; i++)
+                    {
+                        UnitPart part = unitParts[i];
+                        if (part != null)
+                            CollectCockpitExtraHierarchy(part.transform, classifier);
+                    }
+                }
+            }
+
             if (unit is Aircraft aircraft)
             {
                 if (AircraftCanopiesField != null && CanopyGlassRenderersField != null &&
@@ -722,15 +744,22 @@ namespace NOVISR.Rendering
                         if (canopy == null)
                             continue;
 
-                        if (!(CanopyGlassRenderersField.GetValue(canopy) is Renderer[] glassRenderers))
-                            continue;
-
-                        for (int r = 0; r < glassRenderers.Length; r++)
+                        if (CanopyGlassRenderersField.GetValue(canopy) is Renderer[] glassRenderers)
                         {
-                            Renderer glass = glassRenderers[r];
-                            if (glass != null)
-                                _cockpitGlassRenderers.Add(glass);
+                            for (int r = 0; r < glassRenderers.Length; r++)
+                            {
+                                Renderer glass = glassRenderers[r];
+                                if (glass != null)
+                                    _cockpitGlassRenderers.Add(glass);
+                            }
                         }
+                    }
+
+                    for (int c = 0; c < canopies.Length; c++)
+                    {
+                        Canopy canopy = canopies[c];
+                        if (canopy != null)
+                            CollectCockpitExtraHierarchy(canopy.transform, classifier);
                     }
                 }
 
@@ -741,11 +770,29 @@ namespace NOVISR.Rendering
                         TryAddCockpitExtraRenderer(cockpitRenderers[i], classifier);
                 }
 
+                if (AircraftExteriorRenderersField != null &&
+                    AircraftExteriorRenderersField.GetValue(aircraft) is Renderer[] exteriorRenderers)
+                {
+                    for (int i = 0; i < exteriorRenderers.Length; i++)
+                        TryAddCockpitExtraRenderer(exteriorRenderers[i], classifier);
+                }
+
                 if (AircraftCockpitPartField != null &&
                     AircraftCockpitPartField.GetValue(aircraft) is UnitPart cockpitPart &&
                     cockpitPart != null)
                 {
                     CollectCockpitExtraHierarchy(cockpitPart.transform, classifier);
+                }
+
+                if (AircraftPilotsField != null &&
+                    AircraftPilotsField.GetValue(aircraft) is Pilot[] pilots)
+                {
+                    for (int i = 0; i < pilots.Length; i++)
+                    {
+                        Pilot pilot = pilots[i];
+                        if (pilot != null)
+                            CollectCockpitExtraHierarchy(pilot.transform, classifier);
+                    }
                 }
             }
 
@@ -765,6 +812,60 @@ namespace NOVISR.Rendering
                         continue;
 
                     CollectCockpitExtraHierarchy(cockpit.transform, classifier);
+
+                    if (CockpitTacScreenRenderField != null &&
+                        CockpitTacScreenRenderField.GetValue(cockpit) is Renderer screenRenderer)
+                    {
+                        TryAddCockpitExtraRenderer(screenRenderer, classifier, forceScreenSolid: true);
+                    }
+                }
+
+                // Detached UnitParts (e.g. cockpit/nose/doors separated from Unit.transform)
+                // still carry parentUnit == unit even when GetComponentInParent<Unit>() is null.
+                if (unit != null)
+                {
+                    UnitPart[] allParts = UnityEngine.Object.FindObjectsOfType<UnitPart>(true);
+                    for (int i = 0; i < allParts.Length; i++)
+                    {
+                        UnitPart part = allParts[i];
+                        if (part != null && part.parentUnit == unit)
+                            CollectCockpitExtraHierarchy(part.transform, classifier);
+                    }
+
+                    Vector3 cockpitRefPos = unit.cockpitViewPoint != null
+                        ? unit.cockpitViewPoint.position
+                        : (group.Transform != null ? group.Transform.position : _cameraPos);
+
+                    Renderer[] allRenderers = UnityEngine.Object.FindObjectsOfType<Renderer>(true);
+                    for (int i = 0; i < allRenderers.Length; i++)
+                    {
+                        Renderer r = allRenderers[i];
+                        if (r == null || _seenCockpitExtras.Contains(r) || _cockpitGroupRenderers.Contains(r))
+                            continue;
+
+                        int layer = r.gameObject.layer;
+                        if (layer != PhysicsLayers.Cockpit && layer != PhysicsLayers.CockpitAndExternal)
+                            continue;
+
+                        if (r.GetComponentInParent<CameraStateManager>() != null)
+                            continue;
+
+                        Unit owner = r.GetComponentInParent<Unit>();
+                        if (owner != null && owner != unit)
+                            continue;
+
+                        if (layer == PhysicsLayers.CockpitAndExternal)
+                        {
+                            if (owner == null && (r.transform.position - cockpitRefPos).sqrMagnitude > 144f)
+                                continue;
+                        }
+                        else if ((r.transform.position - cockpitRefPos).sqrMagnitude > 225f)
+                        {
+                            continue;
+                        }
+
+                        TryAddCockpitExtraRenderer(r, classifier);
+                    }
                 }
             }
             catch
@@ -796,10 +897,23 @@ namespace NOVISR.Rendering
                 TryAddCockpitExtraRenderer(renderers[i], classifier);
         }
 
-        private void TryAddCockpitExtraRenderer(Renderer renderer, SolidClassifier classifier)
+        private void TryAddCockpitExtraRenderer(Renderer renderer, SolidClassifier classifier, bool forceScreenSolid = false)
         {
-            if (renderer == null || !_seenCockpitExtras.Add(renderer))
+            if (renderer == null)
                 return;
+
+            if (!forceScreenSolid && !_seenCockpitExtras.Add(renderer))
+                return;
+
+            if (forceScreenSolid && !_seenCockpitExtras.Add(renderer))
+            {
+                // Keep non-screen add if already accepted, otherwise retry with forceScreenSolid.
+                for (int i = 0; i < _cockpitExtraEntries.Count; i++)
+                {
+                    if (_cockpitExtraEntries[i].Renderer == renderer)
+                        return;
+                }
+            }
 
             if (_cockpitGroupRenderers.Contains(renderer))
                 return;
@@ -814,7 +928,7 @@ namespace NOVISR.Rendering
             if (_cockpitGlassRenderers.Contains(renderer))
                 return;
 
-            SolidPart[] parts = TargetBuilder.BuildOwnAircraftParts(renderer, classifier);
+            SolidPart[] parts = TargetBuilder.BuildOwnAircraftParts(renderer, classifier, forceScreenSolid);
             if (parts == null || parts.Length == 0)
                 return;
 

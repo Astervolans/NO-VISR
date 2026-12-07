@@ -3,6 +3,13 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.40 — 2026-12-07
+
+### Fixed
+- **Fixed missing cockpit dashboard/MFD panels in cockpit occlusion mask**:
+  - [FrameBatcher.RefreshCockpitCache](src/NOVISR/Rendering/FrameBatcher.cs) previously missed `PhysicsLayers.Cockpit` parts outside `Aircraft.cockpit`/`Cockpit` subtrees (because `TargetRegistry` skips `PhysicsLayers.Cockpit` when building unit entries) as well as detached `UnitPart` / `CockpitAndExternal` panels (`dash`, `cockpit_F`, `canopyframe_F`), and [TargetBuilder.BuildOwnAircraftParts](src/NOVISR/Targets/TargetBuilder.cs) could skip custom MFD screen shaders.
+  - Now scans `unit.transform`, `unit.partLookup`, `aircraft.canopies` (still excluding `glassRenderers`), `aircraft.exteriorRenderers`, `aircraft.pilots`, detached `UnitPart`s (`parentUnit == unit`), `Cockpit.tacScreenRender` (with explicit non-glass MFD material acceptance via [SolidClassifier](src/NOVISR/Targets/SolidClassifier.cs)), and nearby non-camera-rig `Cockpit` / detached `CockpitAndExternal` renderers so the entire opaque cockpit/dash/MFD masks VISR properly.
+
 ## 0.2.39 — 2026-12-07
 
 ### Fixed

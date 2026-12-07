@@ -93,20 +93,25 @@ namespace NOVISR.Targets
             if (!IsSolid(material))
                 return false;
 
+            return !IsOwnAircraftGlassMaterial(material);
+        }
+
+        internal static bool IsOwnAircraftGlassMaterial(Material material)
+        {
+            if (material == null)
+                return false;
+
             try
             {
                 if (IsGlassString(material.name))
-                    return false;
+                    return true;
 
                 string shaderName = material.shader != null ? material.shader.name : string.Empty;
-                if (IsGlassString(shaderName))
-                    return false;
-
-                return true;
+                return IsGlassString(shaderName);
             }
             catch (Exception)
             {
-                return false;
+                return true;
             }
         }
 
