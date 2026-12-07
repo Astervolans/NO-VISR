@@ -28,7 +28,7 @@ namespace NOVISR.Rendering
         private const float StaticLodCullSafetyFactor = 0.85f;
         private const float NearDistSq = 1500f * 1500f;
         private const float MidDistSq = 10000f * 10000f;
-        private const float CockpitExtraScanInterval = 0.25f;
+        private const float CockpitExtraScanInterval = 0.5f;
 
         private static readonly FieldInfo AircraftCanopiesField =
             typeof(Aircraft).GetField("canopies", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
@@ -36,10 +36,16 @@ namespace NOVISR.Rendering
             typeof(Canopy).GetField("glassRenderers", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         private static readonly FieldInfo AircraftCockpitRenderersField =
             typeof(Aircraft).GetField("cockpitRenderers", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo AircraftExteriorRenderersField =
+            typeof(Aircraft).GetField("exteriorRenderers", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         private static readonly FieldInfo AircraftCockpitPartField =
             typeof(Aircraft).GetField("cockpit", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo AircraftPilotsField =
+            typeof(Aircraft).GetField("pilots", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         private static readonly FieldInfo CockpitAircraftField =
             typeof(Cockpit).GetField("aircraft", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo CockpitTacScreenRenderField =
+            typeof(Cockpit).GetField("tacScreenRender", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 
         private readonly struct BatchKey : IEquatable<BatchKey>
         {
@@ -177,7 +183,7 @@ namespace NOVISR.Rendering
         private readonly List<DirectDraw> _cockpitOverlayDirectDraws = new List<DirectDraw>(16);
         private readonly List<CockpitExtraEntry> _cockpitExtraEntries = new List<CockpitExtraEntry>(64);
         private readonly HashSet<Renderer> _cockpitGlassRenderers = new HashSet<Renderer>();
-        private readonly HashSet<Renderer> _cockpitGroupRenderers = new HashSet<Renderer>();
+        private readonly Dictionary<Renderer, int> _cockpitGroupRenderers = new Dictionary<Renderer, int>();
         private readonly HashSet<Renderer> _seenCockpitExtras = new HashSet<Renderer>();
         private readonly Matrix4x4[] _instanceChunk = new Matrix4x4[InstanceLimit];
         private Unit _cachedCockpitExtraUnit;
@@ -209,6 +215,7 @@ namespace NOVISR.Rendering
         private float _propMaxDistSq;
         private float _buildingMaxDist;
         private float _buildingMaxDistSq;
+        private float _unitMaxDist;
         private float _unitMaxDistSq;
         private bool _useCone;
         private float _coneCos;
@@ -265,6 +272,10 @@ namespace NOVISR.Rendering
         internal int SkinnedCount => _directDraws.Count;
         internal int DrawnPartCount => _partCount;
         internal int CockpitPartCount => _cockpitPartCount;
+        internal int CockpitMainBatchCount => _activeCockpitMainBatches.Count;
+        internal int CockpitMainDirectCount => _cockpitMainDirectDraws.Count;
+        internal int CockpitOverlayBatchCount => _activeCockpitOverlayBatches.Count;
+        internal int CockpitOverlayDirectCount => _cockpitOverlayDirectDraws.Count;
         internal int EntryCount => _entryCount;
         internal int SkippedDisabled => _skipDisabled;
         internal int SkippedInactive => _skipInactive;
@@ -412,7 +423,8 @@ namespace NOVISR.Rendering
             _buildingMaxDist = buildingMax > 1f ? buildingMax : 0f;
             _buildingMaxDistSq = _buildingMaxDist * _buildingMaxDist;
             float unitMax = config.UnitMaxDistance.Value;
-            _unitMaxDistSq = unitMax > 1f ? unitMax * unitMax : 0f;
+            _unitMaxDist = unitMax > 1f ? unitMax : 0f;
+            _unitMaxDistSq = _unitMaxDist * _unitMaxDist;
 
             _useCone = false;
             if (!ignoreUnityVisibility && !_orthographic &&
@@ -573,7 +585,7 @@ namespace NOVISR.Rendering
                     }
                     else if (!group.IsStaticUnit && _unitMaxDistSq > 0f && distSq > _unitMaxDistSq)
                     {
-                        float maxR = _unitMaxDistSq > 0f ? Mathf.Sqrt(_unitMaxDistSq) + group.BoundRadius : 0f;
+                        float maxR = _unitMaxDist + group.BoundRadius;
                         if (distSq > maxR * maxR)
                         {
                             _entryCount += group.Entries.Length;
@@ -647,6 +659,9 @@ namespace NOVISR.Rendering
 
                 Material[] materials = entry.Renderer != null ? entry.Renderer.sharedMaterials : null;
                 bool isCockpitLayer = entry.LayerBit == (1 << (PhysicsLayers.Cockpit & 31));
+                bool isOverlayShared = !isCockpitLayer &&
+                    entry.LayerBit == (1 << (PhysicsLayers.CockpitAndExternal & 31)) &&
+                    (((Vector3)matrix.GetColumn(3)) - _cameraPos).sqrMagnitude < 49f;
 
                 for (int p = 0; p < entry.Parts.Length; p++)
                 {
@@ -662,6 +677,8 @@ namespace NOVISR.Rendering
                     }
 
                     SubmitCockpitPart(part, matrix, isCockpitLayer);
+                    if (isOverlayShared)
+                        SubmitCockpitPart(part, matrix, isCockpitLayer: true);
                 }
             }
 
@@ -685,11 +702,22 @@ namespace NOVISR.Rendering
                 if (IsDegenerateMatrix(matrix))
                     continue;
 
+                // cockpitCamRender (camMask 0x4008, near=0.01m, far=5m) also renders CockpitAndExternal;
+                // draw nearby CockpitAndExternal geometry in ExecuteCockpitMask too so parts closer than
+                // mainCamera's 0.2m near clip are never cut out of the mask.
+                bool isOverlayShared = !extra.IsCockpitLayer &&
+                    extra.LayerBit == (1 << (PhysicsLayers.CockpitAndExternal & 31)) &&
+                    (((Vector3)matrix.GetColumn(3)) - _cameraPos).sqrMagnitude < 49f;
+
                 for (int p = 0; p < extra.Parts.Length; p++)
                 {
                     SolidPart part = extra.Parts[p];
-                    if (part.Renderer != null)
-                        SubmitCockpitPart(part, matrix, extra.IsCockpitLayer);
+                    if (part.Renderer == null)
+                        continue;
+
+                    SubmitCockpitPart(part, matrix, extra.IsCockpitLayer);
+                    if (isOverlayShared)
+                        SubmitCockpitPart(part, matrix, isCockpitLayer: true);
                 }
             }
         }
@@ -705,10 +733,26 @@ namespace NOVISR.Rendering
             {
                 TargetEntry entry = group.Entries[i];
                 if (entry != null && entry.Renderer != null)
-                    _cockpitGroupRenderers.Add(entry.Renderer);
+                    _cockpitGroupRenderers[entry.Renderer] = entry.Parts != null ? entry.Parts.Length : 0;
             }
 
             Unit unit = group.Unit;
+            if (unit != null)
+            {
+                CollectCockpitExtraHierarchy(unit.transform, classifier);
+
+                List<UnitPart> unitParts = unit.partLookup;
+                if (unitParts != null)
+                {
+                    for (int i = 0; i < unitParts.Count; i++)
+                    {
+                        UnitPart part = unitParts[i];
+                        if (part != null)
+                            CollectCockpitExtraHierarchy(part.transform, classifier);
+                    }
+                }
+            }
+
             if (unit is Aircraft aircraft)
             {
                 if (AircraftCanopiesField != null && CanopyGlassRenderersField != null &&
@@ -720,15 +764,22 @@ namespace NOVISR.Rendering
                         if (canopy == null)
                             continue;
 
-                        if (!(CanopyGlassRenderersField.GetValue(canopy) is Renderer[] glassRenderers))
-                            continue;
-
-                        for (int r = 0; r < glassRenderers.Length; r++)
+                        if (CanopyGlassRenderersField.GetValue(canopy) is Renderer[] glassRenderers)
                         {
-                            Renderer glass = glassRenderers[r];
-                            if (glass != null)
-                                _cockpitGlassRenderers.Add(glass);
+                            for (int r = 0; r < glassRenderers.Length; r++)
+                            {
+                                Renderer glass = glassRenderers[r];
+                                if (glass != null)
+                                    _cockpitGlassRenderers.Add(glass);
+                            }
                         }
+                    }
+
+                    for (int c = 0; c < canopies.Length; c++)
+                    {
+                        Canopy canopy = canopies[c];
+                        if (canopy != null)
+                            CollectCockpitExtraHierarchy(canopy.transform, classifier);
                     }
                 }
 
@@ -739,11 +790,29 @@ namespace NOVISR.Rendering
                         TryAddCockpitExtraRenderer(cockpitRenderers[i], classifier);
                 }
 
+                if (AircraftExteriorRenderersField != null &&
+                    AircraftExteriorRenderersField.GetValue(aircraft) is Renderer[] exteriorRenderers)
+                {
+                    for (int i = 0; i < exteriorRenderers.Length; i++)
+                        TryAddCockpitExtraRenderer(exteriorRenderers[i], classifier);
+                }
+
                 if (AircraftCockpitPartField != null &&
                     AircraftCockpitPartField.GetValue(aircraft) is UnitPart cockpitPart &&
                     cockpitPart != null)
                 {
                     CollectCockpitExtraHierarchy(cockpitPart.transform, classifier);
+                }
+
+                if (AircraftPilotsField != null &&
+                    AircraftPilotsField.GetValue(aircraft) is Pilot[] pilots)
+                {
+                    for (int i = 0; i < pilots.Length; i++)
+                    {
+                        Pilot pilot = pilots[i];
+                        if (pilot != null)
+                            CollectCockpitExtraHierarchy(pilot.transform, classifier);
+                    }
                 }
             }
 
@@ -763,11 +832,65 @@ namespace NOVISR.Rendering
                         continue;
 
                     CollectCockpitExtraHierarchy(cockpit.transform, classifier);
+
+                    if (CockpitTacScreenRenderField != null &&
+                        CockpitTacScreenRenderField.GetValue(cockpit) is Renderer screenRenderer)
+                    {
+                        TryAddCockpitExtraRenderer(screenRenderer, classifier, forceScreenSolid: true);
+                    }
+                }
+
+                // Detached UnitParts (e.g. cockpit/nose/doors separated from Unit.transform)
+                // still carry parentUnit == unit even when GetComponentInParent<Unit>() is null.
+                if (unit != null)
+                {
+                    UnitPart[] allParts = UnityEngine.Object.FindObjectsOfType<UnitPart>(true);
+                    for (int i = 0; i < allParts.Length; i++)
+                    {
+                        UnitPart part = allParts[i];
+                        if (part != null && part.parentUnit == unit)
+                            CollectCockpitExtraHierarchy(part.transform, classifier);
+                    }
+
+                    Vector3 cockpitRefPos = unit.cockpitViewPoint != null
+                        ? unit.cockpitViewPoint.position
+                        : (group.Transform != null ? group.Transform.position : _cameraPos);
+
+                    Renderer[] allRenderers = UnityEngine.Object.FindObjectsOfType<Renderer>(true);
+                    for (int i = 0; i < allRenderers.Length; i++)
+                    {
+                        Renderer r = allRenderers[i];
+                        if (r == null || _seenCockpitExtras.Contains(r))
+                            continue;
+
+                        int layer = r.gameObject.layer;
+                        if (layer != PhysicsLayers.Cockpit && layer != PhysicsLayers.CockpitAndExternal)
+                            continue;
+
+                        if (r.GetComponentInParent<CameraStateManager>() != null)
+                            continue;
+
+                        Unit owner = r.GetComponentInParent<Unit>();
+                        if (owner != null && owner != unit)
+                            continue;
+
+                        if (layer == PhysicsLayers.CockpitAndExternal)
+                        {
+                            if (owner == null && (r.transform.position - cockpitRefPos).sqrMagnitude > 144f)
+                                continue;
+                        }
+                        else if ((r.transform.position - cockpitRefPos).sqrMagnitude > 225f)
+                        {
+                            continue;
+                        }
+
+                        TryAddCockpitExtraRenderer(r, classifier);
+                    }
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // Scene may be unloading.
+                Log.Warn("VISR cockpit cache scan failed: " + ex);
             }
 
             if (_collectUnitStats && (unit != _lastLoggedCockpitUnit || Time.frameCount - _lastCockpitLogFrame >= 300))
@@ -794,13 +917,25 @@ namespace NOVISR.Rendering
                 TryAddCockpitExtraRenderer(renderers[i], classifier);
         }
 
-        private void TryAddCockpitExtraRenderer(Renderer renderer, SolidClassifier classifier)
+        private void TryAddCockpitExtraRenderer(Renderer renderer, SolidClassifier classifier, bool forceScreenSolid = false)
         {
-            if (renderer == null || !_seenCockpitExtras.Add(renderer))
+            if (renderer == null)
                 return;
 
-            if (_cockpitGroupRenderers.Contains(renderer))
+            if (!forceScreenSolid && !_seenCockpitExtras.Add(renderer))
                 return;
+
+            if (forceScreenSolid && !_seenCockpitExtras.Add(renderer))
+            {
+                // Keep non-screen add if already accepted, otherwise retry with forceScreenSolid.
+                for (int i = 0; i < _cockpitExtraEntries.Count; i++)
+                {
+                    if (_cockpitExtraEntries[i].Renderer == renderer)
+                        return;
+                }
+            }
+
+            bool hasGroupParts = _cockpitGroupRenderers.TryGetValue(renderer, out int groupPartCount);
 
             if (!(renderer is MeshRenderer) && !(renderer is SkinnedMeshRenderer))
                 return;
@@ -812,8 +947,14 @@ namespace NOVISR.Rendering
             if (_cockpitGlassRenderers.Contains(renderer))
                 return;
 
-            SolidPart[] parts = TargetBuilder.BuildOwnAircraftParts(renderer, classifier);
+            SolidPart[] parts = TargetBuilder.BuildOwnAircraftParts(renderer, classifier, forceScreenSolid);
             if (parts == null || parts.Length == 0)
+                return;
+
+            // If this renderer is already in TargetRegistry (groupEntries) with the same solid submeshes,
+            // AddCockpitUnitEntries already submits them; only add extra entries when missing submeshes
+            // (e.g. multi-material meshes with a pre-Geometry cockpit submesh) were uncovered.
+            if (hasGroupParts && parts.Length <= groupPartCount)
                 return;
 
             _cockpitExtraEntries.Add(new CockpitExtraEntry

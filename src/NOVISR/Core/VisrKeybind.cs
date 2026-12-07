@@ -23,7 +23,7 @@ namespace NOVISR.Core
 
         private const int PreferredActionId = 9100;
         private const string NightVisActionName = "Night Vis";
-        private const string SeededPrefKey = "NOVISR_RewiredDefaultSeeded_v1";
+        private const string SeededPrefKey = "NOVISR_RewiredDefaultSeeded_v2";
 
         private static readonly FieldInfo UserDataField =
             AccessTools.Field(typeof(InputManager_Base), "_userData");
@@ -177,7 +177,7 @@ namespace NOVISR.Core
             AemActionIdField?.SetValue(aem, visrId);
             AemElementTypeField?.SetValue(aem, ControllerElementType.Button);
             AemAxisRangeField?.SetValue(aem, AxisRange.Positive);
-            AemKeyboardKeyCodeField?.SetValue(aem, KeyboardKeyCode.V);
+            AemKeyboardKeyCodeField?.SetValue(aem, KeyboardKeyCode.K);
         }
 
         internal static void InjectIntoControlMapper(ControlMapper mapper)
@@ -274,8 +274,21 @@ namespace NOVISR.Core
             PlayerPrefs.SetInt(SeededPrefKey, 1);
             PlayerPrefs.Save();
 
-            if (player.controllers.maps.GetFirstElementMapWithAction(ControllerType.Keyboard, ActionName, skipDisabledMaps: false) != null)
+            ActionElementMap existingMap = player.controllers.maps.GetFirstElementMapWithAction(
+                ControllerType.Keyboard, ActionName, skipDisabledMaps: false);
+            if (existingMap != null)
+            {
+                if (existingMap.keyCode == KeyCode.V &&
+                    existingMap.modifierKeyFlags == ModifierKeyFlags.None &&
+                    existingMap.controllerMap != null &&
+                    existingMap.controllerMap.ReplaceElementMap(
+                        existingMap.id, _visrActionId, Pole.Positive, KeyCode.K, ModifierKeyFlags.None, out _))
+                {
+                    ReInput.userDataStore?.SavePlayerData(player.id);
+                    Log.Always("VISR migrated default 'V' keybind to 'K' in Nuclear Option Controls.");
+                }
                 return;
+            }
 
             ControllerMap targetMap =
                 player.controllers.maps.GetFirstElementMapWithAction(ControllerType.Keyboard, NightVisActionName, skipDisabledMaps: false)?.controllerMap;
@@ -290,10 +303,10 @@ namespace NOVISR.Core
             }
 
             if (targetMap != null &&
-                targetMap.CreateElementMap(_visrActionId, Pole.Positive, KeyCode.V, ModifierKeyFlags.None, out _))
+                targetMap.CreateElementMap(_visrActionId, Pole.Positive, KeyCode.K, ModifierKeyFlags.None, out _))
             {
                 ReInput.userDataStore?.SavePlayerData(player.id);
-                Log.Always("VISR seeded default 'V' keybind into Nuclear Option Controls.");
+                Log.Always("VISR seeded default 'K' keybind into Nuclear Option Controls.");
             }
         }
 
@@ -320,10 +333,10 @@ namespace NOVISR.Core
             if (!_warnedFallback)
             {
                 _warnedFallback = true;
-                Log.Warn("VISR Rewired action was not injected before InputManager initialization; falling back to KeyCode.V.");
+                Log.Warn("VISR Rewired action was not injected before InputManager initialization; falling back to KeyCode.K.");
             }
 
-            return Input.GetKeyDown(KeyCode.V);
+            return Input.GetKeyDown(KeyCode.K);
         }
     }
 

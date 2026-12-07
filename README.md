@@ -5,74 +5,76 @@
 <h1 align="center">NO-VISR</h1>
 
 <p align="center">
-  <em>Nuclear Option</em> 的 <strong>VISR（增强视觉轮廓叠加）</strong> 客户端 Mod（BepInEx 5 + URP）
+  Client-side <strong>VISR (Enhanced Visual Outline Overlay)</strong> Mod for <em>Nuclear Option</em> (BepInEx 5 + URP)
+</p>
+
+<p align="center">
+  <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
 </p>
 
 ---
 
-## 简介
+## Overview
 
-**NO-VISR** 为 *Nuclear Option* 提供类似光电/头盔显示（HMD / VISR）的实时轮廓线与场景填充叠加：
+**NO-VISR** adds an electro-optical / helmet-mounted display (HMD / VISR) style real-time edge outline and scene fill overlay to *Nuclear Option*:
 
-- **双配色模式**：
-  - **全彩模式（`FullColor`，默认）**：广义单位（建筑、空中、水面、地面单位）按 **我方 / 敌方 / 中立** 三大阵营分色，地形、静态地物、海岸线与天空可独立配置。
-  - **单色模式（`Monochrome`）**：全场景使用统一轮廓颜色，搭配独立的物体与天空填充色调。
-- **视野中心圆锥限制 & F-35 透视座舱（可选）**：开启 `CenterLimitEnabled` 后，可将 VISR 限制在视野中心的圆锥区域内；在座舱视角下支持穿透本机所有不透明非玻璃结构（机身、座舱框、仪表台、机翼等），以可调透明度叠加显示外部地形与目标，同时保持座舱玻璃与挡风玻璃完全透明。
-- **透明材质隔离**：玻璃、灯光贴图、云雾、尾焰与粒子特效不参与 VISR 遮挡或描边。
-- **可折叠 F1 配置菜单 & HSL 调色器**：支持按分组逐级折叠的 ConfigurationManager 界面，所有颜色项均内置 **HSL（色相 / 饱和度 / 明度）滑块 + 色板预览 + Hex 输入**。
-- **原生按键绑定 & 专属径向菜单图标**：`Toggle VISR` 直接注册到游戏原生 `Options -> Controls` 键位设置（默认 `V`），主径向菜单（Radial Menu）注入专属 `VISR` 图标（内置打包于 DLL 中，无需额外图片文件）。
-
----
-
-## 效果展示
-
-> 以下位置已预留截图占位与编号，待截图补充后对应替换到 `docs/assets/screenshots/`：
-
-| 编号 | 展示内容 | 预览占位 |
-| :---: | --- | --- |
-| **图 1** | 全彩模式（`FullColor`）— 远景地形轮廓与三阵营（我方/敌方/中立）单位描边 | `<!-- [Screenshot 01: docs/assets/screenshots/01-fullcolor.png] -->` *（待补充：图 1 — 全彩模式效果）* |
-| **图 2** | 单色模式（`Monochrome`）— 统一色相轮廓与填充风格 | `<!-- [Screenshot 02: docs/assets/screenshots/02-monochrome.png] -->` *（待补充：图 2 — 单色模式效果）* |
-| **图 3** | 视野中心限制（`CenterLimit`）与 F-35 透视座舱叠加效果（非玻璃机身半透明透视、玻璃保持清晰） | `<!-- [Screenshot 03: docs/assets/screenshots/03-cockpit-seethrough.png] -->` *（待补充：图 3 — 中心视角限制与透视座舱）* |
-| **图 4** | 低能见度环境（浓雾 / 云层穿行）下的轮廓增强对比 | `<!-- [Screenshot 04: docs/assets/screenshots/04-low-visibility.png] -->` *（待补充：图 4 — 浓雾/云层低能见度对比）* |
-| **图 5** | 径向菜单专属 `VISR` 图标 & 游戏原生 Controls 按键绑定界面 | `<!-- [Screenshot 05: docs/assets/screenshots/05-radial-and-keybind.png] -->` *（待补充：图 5 — 径向菜单图标与原生改键）* |
-| **图 6** | F1 可折叠配置菜单与 HSL 颜色选择器 | `<!-- [Screenshot 06: docs/assets/screenshots/06-f1-hsl-menu.png] -->` *（待补充：图 6 — F1 菜单与 HSL 调色器）* |
+- **Dual Colour Modes**:
+  - **Full Color (`FullColor`, default)**: Classifies all broad units (buildings, air, sea, and ground units) into three faction groups (**Friendly / Enemy / Neutral**), with independent styling for terrain, static props, coastlines, and sky.
+  - **Monochrome (`Monochrome`)**: Applies a unified outline colour paired with separate solid object and sky fill tints.
+- **Center Vision Cone & F-35 See-Through Cockpit (Optional)**: Enable `CenterLimitEnabled` to confine VISR to a forward view cone; in cockpit view, non-glass opaque aircraft structures (fuselage, canopy frame, glare shield/dashboard, MFD bezel, etc.) can become semi-transparent see-through windows while keeping canopy glass and windshields completely clear.
+- **Transparent Material Isolation**: Glass, light decals/cards, clouds, exhaust plumes, and particle effects never occlude or pick up outlines.
+- **Collapsible F1 Config Menu**: Organised sections inside `BepInEx.ConfigurationManager` with live sliders, colour swatches, and hex input.
+- **Native Keybind & Custom Radial Menu Icon**: Registers `Toggle VISR` directly into *Nuclear Option*'s native `Options -> Controls` bindings (default `K`) and injects a dedicated `VISR` icon into the radial menu (embedded in `NOVISR.dll`, no extra image files needed).
 
 ---
 
-## 预期的对平衡性影响
+## Showcase
 
-- 使用本 Mod 的玩家可能在**低能见度（如浓雾、云层等）场景**下获得额外的视觉态势感知优势，这也是本 Mod 的主要核心功能；
-- 本 Mod 不修改任何雷达、传感器索敌、武器性能、伤害或视距逻辑，仅基于场景几何体做视觉轮廓叠加，因此**对游戏整体平衡性影响极小**。
-
----
-
-## 预期的性能影响
-
-- **开启 VISR 时**：受当前画面内单位数量与观察视角影响，FPS 可能出现 **5% – 30%** 的下降；
-- **作者测试场景实测参考**：
-  - **测试硬件**：AMD Ryzen 9 7945HX with Radeon / NVIDIA GeForce RTX 4060 Laptop GPU
-  - **测试条件**：*Escalation* 任务、`2560×1440` 分辨率、关闭帧率限制（FPS Cap Off）、图形设置高（High）
-  - **实测表现**：最低 FPS **不低于 60 FPS**；
-- **关闭 VISR 时**：仅需按下快捷键或通过径向菜单关闭 VISR 状态（`VISR off`），渲染通道完全跳过，**对游戏无任何性能影响**。
+| # | Feature | Preview |
+| :---: | --- | :---: |
+| **1** | **Full Color (`FullColor`)** — Distant terrain contours and 3-faction (Friendly / Enemy / Neutral) outlines | ![Screenshot 1 — Full Color Mode](docs/assets/screenshots/01-fullcolor.jpg) |
+| **2** | **Monochrome (`Monochrome`)** — Unified outline hue and fill tint | ![Screenshot 2 — Monochrome Mode](docs/assets/screenshots/02-monochrome.jpg) |
+| **3** | **Center Cone Limit (`CenterLimit`) & F-35 See-Through Cockpit** — Adjustable see-through over opaque cockpit geometry while glass stays crystal clear | ![Screenshot 3 — Center Limit & Cockpit See-Through](docs/assets/screenshots/03-cockpit-seethrough.jpg) |
+| **4** | **Low-Visibility Contrast** — Dense fog / cloud penetration comparison (Left: VISR Off; Right: VISR On) | ![Screenshot 4 — Low Visibility Comparison](docs/assets/screenshots/04-low-visibility.jpg) |
+| **5** | **Radial Menu `VISR` Icon** — Native `Options -> Controls` binding support (default hotkey: `K`) | ![Screenshot 5 — Radial Menu Icon](docs/assets/screenshots/05-radial-menu.jpg) |
+| **6** | **F1 Collapsible Configuration Menu** — Live tuning inside `ConfigurationManager` | ![Screenshot 6 — F1 Configuration Menu](docs/assets/screenshots/06-f1-config-menu.png) |
 
 ---
 
-## 运行环境
+## Expected Gameplay Balance Impact
 
-| 组件 | 要求 |
+- Players using this mod gain extra visual situational awareness in **low-visibility conditions (heavy fog, cloud layers, etc.)**, which is the primary intended feature of this mod.
+- No radar, sensor locking, weapon performance, damage, or detection-range logic is altered; VISR strictly draws an outline/fill overlay from scene geometry, so **impact on overall game balance is minimal**.
+
+---
+
+## Expected Performance Impact
+
+- **With VISR active**: Expect roughly a **5% – 30% FPS reduction** depending on unit count in view and camera angle.
+- **Author benchmark reference**:
+  - **Hardware**: AMD Ryzen 9 7945HX with Radeon / NVIDIA GeForce RTX 4060 Laptop GPU
+  - **Conditions**: *Escalation* mission, `2560×1440` resolution, FPS cap Off, High graphics settings
+  - **Measured result**: Minimum FPS **stays at or above 60 FPS**
+- **With VISR off**: Toggling VISR off via hotkey or the radial menu completely skips all VISR render passes with **zero performance impact**.
+
+---
+
+## Requirements
+
+| Component | Requirement |
 | --- | --- |
-| 游戏版本 | *Nuclear Option*（Unity `2022.3.62f2c1`，URP） |
-| Mod 框架 | BepInEx `5.4.23+`（**5.x，不支持 6.x**） |
-| 运行平台 | Windows x64 / Direct3D 11 |
-| 配置界面（推荐） | `BepInEx.ConfigurationManager`（游戏内按 `F1` 打开） |
+| Game | *Nuclear Option* (Unity `2022.3.62f2c1`, URP) |
+| Mod Loader | BepInEx `5.4.23+` (**BepInEx 5.x only; 6.x is not supported**) |
+| Platform | Windows x64 / Direct3D 11 |
+| Config UI (Recommended) | `BepInEx.ConfigurationManager` (press `F1` in-game) |
 
 ---
 
-## 安装与使用
+## Installation & Usage
 
-1. 在游戏目录安装 BepInEx 5 并至少启动一次游戏以生成 `BepInEx/plugins/`。
-2. 如存在旧版原型目录 `BepInEx/plugins/NOBNV/`，请先删除避免冲突。
-3. 将 `dist/` 中的以下文件复制到游戏目录 `BepInEx/plugins/NOVISR/`：
+1. Install BepInEx 5 into your *Nuclear Option* directory and launch the game at least once to initialize `BepInEx/plugins/`.
+2. If upgrading from the old prototype, remove `BepInEx/plugins/NOBNV/` first to avoid conflicts.
+3. Extract the `NOVISR/` folder from the release `.zip` directly into `BepInEx/plugins/` (or copy the files from `dist/`):
 
    ```text
    Nuclear Option/BepInEx/plugins/NOVISR/
@@ -80,88 +82,90 @@
    └── novisr.shaders
    ```
 
-   > 若需要自定义径向菜单图标，可在同目录额外放置 `visr-icon.png` 覆盖内置图标；默认已打包内置于 `NOVISR.dll` 中，且不会再自动生成 `nightvis-icon.png`。
+   > Optional: place a custom `visr-icon.png` alongside `NOVISR.dll` to override the radial menu icon; by default the icon is embedded inside `NOVISR.dll` and `nightvis-icon.png` is no longer generated.
 
-4. 进入游戏后可通过以下方式操作：
-   - **快捷键开关**：按 `V` 切换 VISR（可在游戏菜单 `Options -> Controls` 中修改 `Toggle VISR` 绑定）；
-   - **径向菜单**：在主径向菜单中选择 `VISR`；
-   - **F1 菜单**：调出配置界面实时调整配色（HSL）、线宽、中心视野限制、透视座舱透明度及裁剪参数；
-   - **配置文件路径**：`BepInEx/config/com.astervolans.novisr.cfg`。
+4. In-game controls:
+   - **Toggle Hotkey**: Press `K` to toggle VISR (rebindable in `Options -> Controls` under `Toggle VISR`).
+   - **Radial Menu**: Select `VISR` from the main radial menu.
+   - **F1 Menu**: Open ConfigurationManager to adjust colours, outline width, `CenterLimit`, cockpit see-through opacity, and culling parameters in real time.
+   - **Config File**: `BepInEx/config/com.astervolans.novisr.cfg`.
 
 ---
 
-## 默认配置一览（`0.2.37`）
+## Default Settings (`0.2.42`)
 
-| 分组 | 配置项 | 默认值 | 说明 |
+| Section | Setting | Default | Description |
 | --- | --- | --- | --- |
-| `1. General` | `Enabled` | `true` | Mod 总开关 |
-| | `StartEnabled` | `false` | 进入任务时自动启用 VISR |
-| | `ShowHud` | `true` | 左上角状态指示 |
-| | `ColorMode` | `FullColor` | `FullColor`（全彩阵营分色） / `Monochrome`（单色统一轮廓） |
-| `2. Shared Style` | `Width` | `0.89` | 轮廓线宽（像素，`0.5–6.0`） |
-| | `Intensity` | `0.42` | 轮廓亮度乘数（`0–5.0`） |
-| `3. Monochrome` | `OutlineColor` / `ObjectColor` / `SkyColor` | `#4CE6FF` / `#0F4773` / `#0D2985` | 单色模式下的轮廓、物体填充与天空填充颜色（F1 使用 HSL 调节） |
-| | `ObjectStrength` / `SkyStrength` | `0.18` / `0.16` | 单色模式下物体与天空填充强度 |
-| `4. Full Color - Environment` | `Terrain*` / `Static*` / `CoastOutline` / `SkyFill` | 绿/青/深蓝预设 | 地形、静态地物、海岸线与天空配色及填充强度 |
-| `4. Full Color - Units` | `Friendly*` / `Enemy*` / `Neutral*` | 蓝/红/灰预设 | 广义单位（建筑/空中/水面/地面）按我方、敌方、中立三类分色 |
-| | `FillStrength` | `0.14` | 单位与建筑填充强度 |
-| `5. Effects` | `NoiseEnabled` / `Strength` | `false` / `1.0` | 夜视仪风格噪点与强度 |
-| | `CenterLimitEnabled` / `Angle` | `false` / `52.3` | 限制叠加在视野中心圆锥角度内 |
-| | `CenterLimitCockpitOverlay` / `Opacity` | `true` / `0.23` | 座舱视角透视本机非玻璃部位叠加开关与不透明度 |
-| `6. Performance` | `HiZOcclusionCulling` | `false` | 可选 GPU Hi-Z 遮挡剔除（跳过被地形和近景遮挡的远景实例） |
-| | `PropMaxDistance` / `BuildingMaxDistance` | `30000` / `30000` | 静态杂物 / 建筑与景物最大距离（米，`0 = 不限制`） |
-| | `MinDetailPixels` | `2.5` | 静态杂物 / 景物最小投影像素半径（`0 = 关闭`） |
-| | `UnitMaxDistance` / `UnitMinDetailPixels` | `40000` / `2.5` | 活动单位最大距离与最小投影像素半径 |
-| `99. Debug` | `MaskDebug` / `MaskAll` / `ForceUnits` / `ExperimentalConeCulling` | `false` | 调试视图、强制重绘与实验性圆锥裁剪 |
-| | `ExportUnitsKey` | `F8` | 导出当前场景注册单位清单 |
+| `1. General` | `Enabled` | `true` | Master enable switch |
+| | `StartEnabled` | `false` | Automatically activate VISR on mission start |
+| | `ShowHud` | `true` | Top-left VISR active indicator |
+| | `ColorMode` | `FullColor` | `FullColor` (faction colours) / `Monochrome` (unified outline) |
+| `2. Shared Style` | `Width` | `0.89` | Outline thickness in screen pixels (`0.5–6.0`) |
+| | `Intensity` | `0.42` | Outline brightness multiplier (`0–5.0`) |
+| `3. Monochrome` | `OutlineColor` / `ObjectColor` / `SkyColor` | `#4CE6FF` / `#0F4773` / `#0D2985` | Outline, solid object fill, and sky fill colours |
+| | `ObjectStrength` / `SkyStrength` | `0.18` / `0.16` | Fill strength for solids and sky |
+| `4. Full Color - Environment` | `Terrain*` / `Static*` / `CoastOutline` / `SkyFill` | Green / Cyan / Navy presets | Terrain, static props, coastline, and sky colours & strengths |
+| `4. Full Color - Units` | `Friendly*` / `Enemy*` / `Neutral*` | Blue / Red / Grey presets | Broad unit/building outline and fill colours by faction |
+| | `FillStrength` | `0.14` | Interior fill strength for units and buildings |
+| `5. Effects` | `NoiseEnabled` / `Strength` | `false` / `1.0` | Night-vision style animated grain |
+| | `CenterLimitEnabled` / `Angle` | `false` / `52.3` | Constrain VISR to a center view cone |
+| | `CenterLimitCockpitOverlay` / `Opacity` | `true` / `0.23` | F-35 cockpit see-through toggle & opacity over non-glass parts |
+| `6. Performance` | `HiZOcclusionCulling` | `false` | Optional GPU Hi-Z occlusion culling for distant geometry |
+| | `PropMaxDistance` / `BuildingMaxDistance` | `30000` / `30000` | Max draw distance (metres, `0 = unlimited`) for props / buildings |
+| | `MinDetailPixels` | `1.2` | Minimum projected radius (px, `0 = disabled`) for static clutter |
+| | `UnitMaxDistance` / `UnitMinDetailPixels` | `0` / `0` | Active unit distance & pixel thresholds (`0 = disabled` for pop-free tracking) |
+| `99. Debug` | `MaskDebug` / `MaskAll` / `ForceUnits` / `ExperimentalConeCulling` | `false` | Diagnostic overlays & experimental CPU cone culling |
+| | `ExportUnitsKey` | `F8` | Dump registered scene units to the plugin directory |
 
 ---
 
-## 从源码构建
+## Building from Source
 
-前置条件：.NET SDK、BepInEx 5、Unity **`2022.3.62f2c1`**（以及已安装的 *Nuclear Option* 用于引用程序集）。
+Prerequisites: .NET SDK, BepInEx 5, Unity **`2022.3.62f2c1`**, and a *Nuclear Option* installation (for game assemblies).
 
 ```powershell
-# 1. 构建 Shader & ComputeShader AssetBundle（输出 unity/Build/novisr.shaders）
+# 1. Build Shader & ComputeShader AssetBundle (outputs unity/Build/novisr.shaders)
 .\tools\build-shaders.ps1
 
-# 2. 编译插件并打包产物到 dist/
+# 2. Build plugin DLL and stage release files in dist/
 .\tools\build.ps1
 ```
 
-输出产物位于 `dist/`：
+Outputs in `dist/`:
 
 ```text
 dist/
-├── NOVISR.dll        # 已内嵌 visr-icon.png
+├── NOVISR.dll        # embeds visr-icon.png
 ├── NOVISR.pdb
 ├── NOVISR.deps.json
-├── novisr.shaders    # 包含 Depth / DepthIndirect / Mask / Composite / Probe / HiZCulling
+├── novisr.shaders    # Depth / DepthIndirect / Mask / Composite / Probe / HiZCulling
 └── SHA256SUMS
 ```
 
 ---
 
-## 目录结构
+## Repository Structure
 
 ```text
 .
-├── src/NOVISR/               插件源码（Core / Rendering / Targets / UI / Resources）
-├── unity/                    Unity 2022.3.62f2c1 Shader 与 ComputeShader 工程
-├── tools/                    构建脚本（build-shaders.ps1 / build.ps1）
-├── dist/                     编译与打包产物
-├── docs/                     设计文档、架构说明与 logo 等静态资源
-├── archive/proto-0044-approx/ 早期原型只读归档
-├── CHANGELOG.md              版本变更记录
-├── LICENSE                   MIT 协议
-└── README.md
+├── src/NOVISR/                Plugin C# source (Core / Rendering / Targets / UI / Resources)
+├── unity/                     Unity 2022.3.62f2c1 shader & compute shader project
+├── tools/                     Build scripts (build-shaders.ps1 / build.ps1)
+├── dist/                      Built binaries and SHA256SUMS
+├── docs/                      Design notes, architecture docs, logo & showcase screenshots
+├── archive/proto-0044-approx/ Read-only archive of early prototype
+├── CHANGELOG.md               Version history
+├── LICENSE                    MIT License
+├── README.md                  English documentation (default)
+└── README.zh-CN.md            Simplified Chinese documentation
 ```
 
 ---
 
-## 许可与致谢
+## License & Acknowledgements
 
-- 本项目源码与 Shader 基于 **MIT License** 开源，详见 [`LICENSE`](LICENSE)。
-- *Nuclear Option* 版权归 Shockfront Studios 所有；本仓库不包含任何游戏本体资产或反编译代码。
-- BepInEx © BepInEx team（LGPL-2.1），仅在编译期引用。
-- 早期原型思路参考自 [Boscali Summer](https://github.com/GrabowMar/Boscali-Summer)（MIT）。
+- Plugin source code and shaders are licensed under the **MIT License**; see [`LICENSE`](LICENSE).
+- *Nuclear Option* is © Shockfront Studios; this repository contains no game assets or decompiled game code.
+- BepInEx is © BepInEx team (LGPL-2.1), referenced at compile time only.
+- Early prototype concepts drew inspiration from [Boscali Summer](https://github.com/GrabowMar/Boscali-Summer) (MIT).
+- Assisted in development with **Deepseek V4.1 Flash** and **Gemini 4 Hydrogen**.

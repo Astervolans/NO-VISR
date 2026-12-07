@@ -34,7 +34,7 @@ namespace NOVISR.Rendering
             "_NoiseEnabled", "_NoiseStrength", "_NoiseTime",
             "_CenterLimitEnabled", "_CenterLimitHalfAngle", "_CenterLimitFeather",
             "_CenterLimitTanHalfFovY", "_CenterLimitAspect",
-            "_CockpitOpacity", "_CockpitMaskYFlip",
+            "_CockpitMaskActive", "_CockpitOpacity", "_CockpitMaskYFlip",
         };
 
         private readonly VisrConfig _config;
@@ -73,6 +73,7 @@ namespace NOVISR.Rendering
         private bool _loggedCockpitCam;
         private string _lastMapName;
         private int _lastEnqueueFrame = -1;
+        private int _lastMainCompositeFrame = -1;
         private int _lastCockpitEnqueueFrame = -1;
         private int _lastCockpitSeenFrame = -100;
         private int _cockpitMaskClearedFrame = -100;
@@ -303,7 +304,8 @@ namespace NOVISR.Rendering
                 if (main == null)
                     return;
 
-                bool seeThrough = IsCockpitSeeThroughActive();
+                bool cockpitMode = IsCockpitMode();
+                bool useCockpitMask = cockpitMode && !_config.MaskDebug.Value;
 
                 if (camera == main)
                 {
@@ -330,19 +332,20 @@ namespace NOVISR.Rendering
                     _lastEnqueueFrame = Time.frameCount;
                     data.scriptableRenderer.EnqueuePass(_maskPass);
 
-                    bool deferCompositeToCockpitCam = seeThrough && _lastCockpitSeenFrame >= Time.frameCount - 2;
+                    bool deferCompositeToCockpitCam = cockpitMode && _lastCockpitSeenFrame >= Time.frameCount - 2;
                     if (!deferCompositeToCockpitCam)
                     {
-                        if (seeThrough && (camera.cullingMask & (1 << PhysicsLayers.Cockpit)) != 0)
+                        if (useCockpitMask && (camera.cullingMask & (1 << PhysicsLayers.Cockpit)) != 0)
                             data.scriptableRenderer.EnqueuePass(_cockpitMaskPass);
 
+                        _lastMainCompositeFrame = Time.frameCount;
                         data.scriptableRenderer.EnqueuePass(_compositePass);
                     }
 
                     return;
                 }
 
-                if (seeThrough && _registry.HasAnyTargets && IsCockpitCamera(camera, main))
+                if (cockpitMode && _registry.HasAnyTargets && IsCockpitCamera(camera, main))
                 {
                     UniversalAdditionalCameraData cockpitData = camera.GetUniversalAdditionalCameraData();
                     if (cockpitData == null || cockpitData.scriptableRenderer == null)
@@ -359,8 +362,11 @@ namespace NOVISR.Rendering
                         return;
 
                     _lastCockpitEnqueueFrame = Time.frameCount;
-                    cockpitData.scriptableRenderer.EnqueuePass(_cockpitMaskPass);
-                    cockpitData.scriptableRenderer.EnqueuePass(_compositePass);
+                    if (useCockpitMask)
+                        cockpitData.scriptableRenderer.EnqueuePass(_cockpitMaskPass);
+
+                    if (_lastMainCompositeFrame != Time.frameCount)
+                        cockpitData.scriptableRenderer.EnqueuePass(_compositePass);
                 }
             }
             catch (Exception e)
@@ -511,8 +517,9 @@ namespace NOVISR.Rendering
                 _maskCameraFov = camera.fieldOfView;
 
                 bool maskDebug = _config.MaskDebug.Value;
-                bool seeThrough = IsCockpitSeeThroughActive();
-                bool collectCockpit = seeThrough || (maskDebug && _config.CenterLimitCockpitOverlay.Value && IsCockpitMode());
+                bool cockpitMode = IsCockpitMode();
+                bool useCockpitMask = cockpitMode && !maskDebug;
+                bool collectCockpit = useCockpitMask || (maskDebug && _config.CenterLimitCockpitOverlay.Value && cockpitMode);
                 bool useHiZ = _config.HiZOcclusionCulling.Value &&
                               _hiZCuller != null &&
                               _depthIndirectMaterial != null &&
@@ -537,7 +544,7 @@ namespace NOVISR.Rendering
                 {
                     RenderDepthPrepass(cmd, camera, useHiZ, maskDebug);
                     RenderMask(cmd, camera, renderer);
-                    RenderCockpitUnitMask(cmd, camera, renderer, seeThrough);
+                    RenderCockpitUnitMask(cmd, camera, renderer, useCockpitMask);
                     t2 = maskDebug ? Stopwatch.GetTimestamp() : 0L;
                     context.ExecuteCommandBuffer(cmd);
                     t3 = maskDebug ? Stopwatch.GetTimestamp() : 0L;
@@ -562,7 +569,6 @@ namespace NOVISR.Rendering
                     double buildMs = (t1 - t0) * msScale;
                     double recordMs = (t2 - t1) * msScale;
                     double execMs = (t3 - t2) * msScale;
-                    bool cockpitMode = IsCockpitMode();
 
                     Log.Always(string.Format(
                         "VISR mask debug: mode={0}, fov={1:F0}, visible={2}, parts={3}, batches={4}, direct={5}, cockpitParts={6}, entries={7}; cpu(ms): build={8:F2}, record={9:F2}, exec={10:F2}; registry: terrain={11}, props={12}, unitEntries={13}, unitGroups={14}; byCat={15}.",
@@ -730,7 +736,7 @@ namespace NOVISR.Rendering
         {
             try
             {
-                if (!ShouldRender() || !IsCockpitSeeThroughActive())
+                if (!ShouldRender() || !IsCockpitMode() || _config.MaskDebug.Value)
                     return;
 
                 Camera camera = renderingData.cameraData.camera;
@@ -891,17 +897,23 @@ namespace NOVISR.Rendering
                 Mathf.Tan(Mathf.Clamp(_maskCameraFov, 1f, 179f) * 0.5f * Mathf.Deg2Rad));
             material.SetFloat(ShaderIds.CenterLimitAspect, Mathf.Max(0.1f, aspect));
 
-            bool cockpitOverlay = IsCockpitSeeThroughActive() &&
-                                  _cockpitMaskDrawnFrame == Time.frameCount &&
-                                  _targets.CockpitMask != null;
-            if (cockpitOverlay)
+            bool cockpitMaskActive = IsCockpitMode() &&
+                                     !_config.MaskDebug.Value &&
+                                     _cockpitMaskDrawnFrame == Time.frameCount &&
+                                     _targets.CockpitMask != null;
+            if (cockpitMaskActive)
             {
+                float cockpitOpacity = IsCockpitSeeThroughActive()
+                    ? Mathf.Clamp01(_config.CenterLimitCockpitOpacity.Value)
+                    : 0f;
+                material.SetFloat(ShaderIds.CockpitMaskActive, 1f);
                 material.SetTexture(ShaderIds.VisrCockpitMask, _targets.CockpitMask);
-                material.SetFloat(ShaderIds.CockpitOpacity, Mathf.Clamp01(_config.CenterLimitCockpitOpacity.Value));
+                material.SetFloat(ShaderIds.CockpitOpacity, cockpitOpacity);
                 material.SetFloat(ShaderIds.CockpitMaskYFlip, (_cockpitYFlipped != _maskYFlipped) ? 1f : 0f);
             }
             else
             {
+                material.SetFloat(ShaderIds.CockpitMaskActive, 0f);
                 material.SetTexture(ShaderIds.VisrCockpitMask, Texture2D.blackTexture);
                 material.SetFloat(ShaderIds.CockpitOpacity, 0f);
                 material.SetFloat(ShaderIds.CockpitMaskYFlip, 0f);

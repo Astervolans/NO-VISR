@@ -3,6 +3,42 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.42 — 2026-12-07
+
+### Changed
+- **Default toggle hotkey changed from `V` to `K`**:
+  - Updated [VisrKeybind](src/NOVISR/Core/VisrKeybind.cs) default keyboard binding and fallback key to `KeyCode.K`, with a one-time migration (`NOVISR_RewiredDefaultSeeded_v2`) that updates previous automatic `V` bindings to `K` while preserving any custom non-`V` user bindings.
+- **Documentation & screenshots**:
+  - Set English [README.md](README.md) as the default README, moved the Simplified Chinese documentation to [README.zh-CN.md](README.zh-CN.md) with bidirectional language links, embedded all 6 effect showcase screenshots under `docs/assets/screenshots/`, and added development acknowledgements for Deepseek V4.1 Flash and Gemini 4 Hydrogen.
+
+## 0.2.41 — 2026-12-07
+
+### Fixed
+- **Fixed pre-Geometry opaque cockpit materials (`renderQueue < 2000`, e.g. `trainer_cockpit` at queue `1957`) being rejected from cockpit occlusion mask**:
+  - Nuclear Option sets opaque `Universal Render Pipeline/Lit` cockpit interior materials (e.g. `cockpit_F`, `canopyframe_F`, `canopyframe_FF`, `dash`) to pre-Geometry render queues (`q=1957` < `RenderQueue.Geometry` `2000`), causing `SolidClassifier.IsSolid` (`queue >= 2000`) to silently skip them in [SolidClassifier](src/NOVISR/Targets/SolidClassifier.cs).
+  - [SolidClassifier.IsOwnAircraftSolid](src/NOVISR/Targets/SolidClassifier.cs) now accepts opaque pre-Geometry render queues (`0 <= queue < Transparent`, excluding transparent/overlay/background tags and glass markers) so solid cockpit housings, canopy frames, and dashboards mask VISR consistently across cockpits.
+  - [FrameBatcher](src/NOVISR/Rendering/FrameBatcher.cs) also submits nearby `PhysicsLayers.CockpitAndExternal` submeshes (`< 7m` from camera) to `ExecuteCockpitMask` (`cockpitRenderer`, `near=0.01m`, `camMask=0x4008`) alongside `RenderCockpitUnitMask` (`mainCamera`, `near=0.20m`) and compares submesh counts against `TargetRegistry` group entries so multi-material meshes with pre-Geometry cockpit submeshes are never clipped or skipped.
+
+## 0.2.40 — 2026-12-07
+
+### Fixed
+- **Fixed missing cockpit dashboard/MFD panels in cockpit occlusion mask**:
+  - [FrameBatcher.RefreshCockpitCache](src/NOVISR/Rendering/FrameBatcher.cs) previously missed `PhysicsLayers.Cockpit` parts outside `Aircraft.cockpit`/`Cockpit` subtrees (because `TargetRegistry` skips `PhysicsLayers.Cockpit` when building unit entries) as well as detached `UnitPart` / `CockpitAndExternal` panels (`dash`, `cockpit_F`, `canopyframe_F`), and [TargetBuilder.BuildOwnAircraftParts](src/NOVISR/Targets/TargetBuilder.cs) could skip custom MFD screen shaders.
+  - Now scans `unit.transform`, `unit.partLookup`, `aircraft.canopies` (still excluding `glassRenderers`), `aircraft.exteriorRenderers`, `aircraft.pilots`, detached `UnitPart`s (`parentUnit == unit`), `Cockpit.tacScreenRender` (with explicit non-glass MFD material acceptance via [SolidClassifier](src/NOVISR/Targets/SolidClassifier.cs)), and nearby non-camera-rig `Cockpit` / detached `CockpitAndExternal` renderers so the entire opaque cockpit/dash/MFD masks VISR properly.
+
+## 0.2.39 — 2026-12-07
+
+### Fixed
+- **Fixed dimmed VISR brightness in cockpit view when see-through overlay is off**:
+  - Previously, `VisrCompositePass` only deferred to the `cockpitRenderer` URP overlay camera when both `CenterLimitEnabled` and `CenterLimitCockpitOverlay` were `true`; otherwise it ran on `mainCamera` (before stack tonemapping/post-processing and beneath tinted canopy glass), dimming outlines compared to third-person view.
+  - [VisrRenderer](src/NOVISR/Rendering/VisrRenderer.cs) now always executes `_cockpitMaskPass` and defers `_compositePass` to the `cockpitRenderer` overlay camera in cockpit mode (`AfterRenderingPostProcessing`), using `_CockpitMaskActive` in [Composite.shader](unity/Assets/NOVISR/Composite.shader) (`_CockpitOpacity = 0` when see-through is inactive) so solid cockpit parts occlude VISR while canopy glass and exterior views keep identical brightness to third-person view.
+
+## 0.2.38 — 2026-12-07
+
+### Fixed
+- **Fixed unstable unit rendering with default settings**: Restored safe default values `UnitMinDetailPixels = 0`, `UnitMaxDistance = 0`, and `MinDetailPixels = 1.2` in [VisrConfig](src/NOVISR/Core/VisrConfig.cs) (keep `UnitMinDetailPixels = 0` so `2–6 km` vehicles/aircraft do not pop when FOV or distance changes).
+- **Fixed Hi-Z indirect args buffer stride mismatch & widened edge safety margin**: Changed `_argsCpu` in [HiZCuller](src/NOVISR/Rendering/HiZCuller.cs) to `DrawIndexedArgs[]` matching the 20-byte `GraphicsBuffer` stride 1:1 (fixing out-of-range buffer uploads when `indBatches >= 103`), widened conservative Hi-Z UV padding to `1.0` texel in [HiZCulling.compute](unity/Assets/NOVISR/HiZCulling.compute) with `DepthBiasMetres = 1.5f`, and cached `_unitMaxDist` per frame in [FrameBatcher](src/NOVISR/Rendering/FrameBatcher.cs).
+
 ## 0.2.37 — 2026-12-07
 
 ### Added & Changed

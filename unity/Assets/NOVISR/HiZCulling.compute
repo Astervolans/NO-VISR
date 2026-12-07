@@ -221,7 +221,7 @@ void CullInstances(uint3 id : SV_DispatchThreadID)
                     _FlipUvY != 0u ? (0.5 - ndcMin.y * 0.5) : (ndcMax.y * 0.5 + 0.5)
                 );
 
-                float2 padUv = float2(0.5 / (float)_HiZWidth, 0.5 / (float)_HiZHeight);
+                float2 padUv = float2(1.0 / (float)_HiZWidth, 1.0 / (float)_HiZHeight);
                 float2 uvMin = saturate(uv0 - padUv);
                 float2 uvMax = saturate(uv1 + padUv);
 
