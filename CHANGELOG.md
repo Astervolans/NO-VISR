@@ -14,7 +14,7 @@
 - **`K` 键可能永久失效**：[VisrKeybind](src/NOVISR/Core/VisrKeybind.cs) 现在只在真正创建 / 找到 Rewired 绑定时才写入 `NOVISR_RewiredDefaultSeeded_v3` 标记（此前在创建之前就写入，一旦 seeding 失败就再也不会重试）；若本会话没能建立绑定，则启用 `KeyCode.K` 兜底，而不是让 `GetButtonDown("VISR")` 恒为 `false`。玩家主动解绑时（标记已存在）仍会被尊重，不会被强行重新绑定；标记从 v2 升到 v3 是为了让旧版留下“已写入标记但没有绑定”的安装重新获得一次 seeding 机会。
 
 ### Changed
-- **`Limited` 下敌方与中立建筑改为“点亮前隐藏”**：[TargetRegistry](src/NOVISR/Targets/TargetRegistry.cs) 不再把未探测的敌方建筑降级为中立色；敌方与中立建筑只有在本方数据链持有实时航迹（`FactionHQ.IsTargetBeingTracked`）时才显示，未点亮直接隐藏，我方建筑始终显示。机场静态结构（`AirbaseStructure`，无独立航迹）维持中立色。
+- **`Limited` 下敌方与中立建筑改为“点亮前隐藏”**：[TargetRegistry](src/NOVISR/Targets/TargetRegistry.cs) 不再把未探测的敌方建筑降级为中立色；敌方与中立建筑只有在本方数据链持有实时航迹（`FactionHQ.IsTargetBeingTracked`）时才显示，未点亮直接隐藏，我方建筑始终显示。机场静态结构（`AirbaseStructure`，无独立航迹）：我方基地保持建筑通道，非我方一律按固定基础设施（`Static`，与道路/地形附属物一致）绘制，不再带敌我识别。
 - **开发版移除 debug 解锁码与多人禁用限制**：删除 `DebugGate` 与 `99. Debug / UnlockCode`；`MaskDebug` / `MaskAll` / `ForceUnits` / `ExportUnitsKey` 在开发版中直接可用，不再需要输入密码，也不再因处于多人会话而被强制关闭。发行版仍然完全不包含这些代码（`NOVISR_DEV` 不定义），因此面向玩家的公平性约束不变。
 - 配置菜单不再需要在解锁前隐藏 `99. Debug` 条目；`MultiplayerGuard` 对 `Mode` 的联机锁定保持原样。
 

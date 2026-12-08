@@ -1665,11 +1665,12 @@ namespace NOVISR.Targets
                 VisrCategory category = FactionResolver.ResolveAirbase(structure.Airbase, _localFaction,
                     VisrCategory.BuildingFriendly, VisrCategory.BuildingEnemy, VisrCategory.BuildingNeutral);
 
-                // Airbase structures carry no per-unit datalink track, so in Limited mode
-                // enemy-owned structures are shown as neutral: the geometry is still
-                // outlined, but the overlay never identifies them as hostile.
-                if (category == VisrCategory.BuildingEnemy && MultiplayerGuard.LimitedActive)
-                    category = VisrCategory.BuildingNeutral;
+                // Airbase structures carry no per-unit datalink track, so Limited mode only
+                // keeps the building channel for our own bases. Every other structure is drawn
+                // as fixed infrastructure (the same channel as roads and terrain props), so the
+                // overlay never turns an airbase into a hostile target marker.
+                if (MultiplayerGuard.LimitedActive && category != VisrCategory.BuildingFriendly)
+                    category = VisrCategory.Static;
 
                 structure.Entry.Category = category;
             }
