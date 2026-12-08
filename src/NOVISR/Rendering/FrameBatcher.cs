@@ -1663,6 +1663,7 @@ namespace NOVISR.Rendering
             }
         }
 
+#if NOVISR_DEV
         internal void DrawUnitMask(CommandBuffer cmd, Material[] probeMaterials)
         {
             if (probeMaterials == null)
@@ -1685,6 +1686,7 @@ namespace NOVISR.Rendering
                 cmd.DrawRenderer(draw.Renderer, material, draw.Submesh, 0);
             }
         }
+#endif
 
         internal void DrawCombined(CommandBuffer cmd, Material[] depthMaterials, Material[] depthMaterialsCullOff)
         {

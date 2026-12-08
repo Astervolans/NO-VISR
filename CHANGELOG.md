@@ -3,6 +3,52 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 1.0.2(45) — 2026-12-08
+
+### 版本方案 / Versioning
+- 版本号改为 **`语义版本(构建号)`**：`1.0.2(45)` = 语义版本 `1.0.2` + 累计构建号 `45`（承接原 `0.2.45` 的序号）。此后每次发布递增语义版本，括号内构建号只增不减。
+- BepInEx 元数据仍使用纯数字 `1.0.2`：`BepInPlugin` 会把版本字符串解析为 `System.Version`，带括号会导致插件被判定为“invalid version”而拒绝加载；`FileVersion` 为 `1.0.2.45`，`InformationalVersion` 与日志、文档统一显示 `1.0.2(45)`。
+- 本 PR 内的 `0.2.43` / `0.2.44` 两条记录是旧方案下的内部构建，未单独发布。
+
+### Fixed
+- **`K` 键可能永久失效**：[VisrKeybind](src/NOVISR/Core/VisrKeybind.cs) 现在只在真正创建 / 找到 Rewired 绑定时才写入 `NOVISR_RewiredDefaultSeeded_v3` 标记（此前在创建之前就写入，一旦 seeding 失败就再也不会重试）；若本会话没能建立绑定，则启用 `KeyCode.K` 兜底，而不是让 `GetButtonDown("VISR")` 恒为 `false`。玩家主动解绑时（标记已存在）仍会被尊重，不会被强行重新绑定；标记从 v2 升到 v3 是为了让旧版留下“已写入标记但没有绑定”的安装重新获得一次 seeding 机会。
+
+### Changed
+- **`CenterLimitEnabled` 默认改为开启**：视野中心圆锥限制与座舱透视叠加默认生效；需要全屏叠加时可在 `5. Effects` 中关闭。
+- **`Limited` 下敌方与中立建筑改为“点亮前隐藏”**：[TargetRegistry](src/NOVISR/Targets/TargetRegistry.cs) 不再把未探测的敌方建筑降级为中立色；敌方与中立建筑只有在本方数据链持有实时航迹（`FactionHQ.IsTargetBeingTracked`）时才显示，未点亮直接隐藏，我方建筑始终显示。机场静态结构（`AirbaseStructure`，无独立航迹）：我方基地保持建筑通道，非我方一律按固定基础设施（`Static`，与道路/地形附属物一致）绘制，不再带敌我识别。
+- **开发版移除 debug 解锁码与多人禁用限制**：删除 `DebugGate` 与 `99. Debug / UnlockCode`；`MaskDebug` / `MaskAll` / `ForceUnits` / `ExportUnitsKey` 在开发版中直接可用，不再需要输入密码，也不再因处于多人会话而被强制关闭。发行版仍然完全不包含这些代码（`NOVISR_DEV` 不定义），因此面向玩家的公平性约束不变。
+- 配置菜单不再需要在解锁前隐藏 `99. Debug` 条目；`MultiplayerGuard` 对 `Mode` 的联机锁定保持原样。
+
+## 0.2.44 — 2026-12-08
+
+### Changed
+- **多人模式改为“全员 Limited”**：[MultiplayerGuard](src/NOVISR/Core/MultiplayerGuard.cs) 不再区分房主 / 客机，只要 `GameManager.gameState == GameState.Multiplayer` 就把 VISR 固定为 `Limited`；模式项在联机期间锁定，退出房间后恢复进房前的配置。相关地，`NetworkManagerNuclearOption` / `NetworkMode` 依赖已移除，多人判定只依赖游戏状态。
+- **`Mode` 默认值改为 `Limited`**：`Boost` 变为需要手动开启的单人选项；HUD 在 `Limited` 下显示 `VISR`，在 `Boost` 下显示 `VISR-Boost`。
+- **敌方建筑与机场结构纳入 `Limited`**：[TargetRegistry](src/NOVISR/Targets/TargetRegistry.cs) 在 `Limited` 下把未持有实时航迹的敌方 `Building` 与 `AirbaseStructure` 改判为中立通道——轮廓保留（本来就是肉眼可见的几何体），但不再提供敌我识别。
+
+### Removed
+- **发行版不再包含任何调试代码**：新增编译期开关 `NOVISR_DEV`（[Diag](src/NOVISR/Core/Diag.cs)）。Release 构建中 `99. Debug` 配置项、`DebugGate`、`VisrUnitDump`、`MaskReadback`、mask 调试覆盖层、`MaskAll` 绕过、`ForceUnits` 探针重绘与调试统计日志全部不参与编译。
+  - 开发测试版：`tools/build.ps1 -Dev`（等价 `dotnet build -c Debug`），产物输出到 `dist-dev/`，保留全部诊断工具（仍需解锁码，且多人禁用）。
+  - 经二进制检查，Release DLL 中已不存在 `MaskDebug`/`MaskAll`/`ForceUnits`/`UnlockCode`/`Latios114`/`VisrUnitDump` 等符号与字符串。
+- `ExperimentalConeCulling` 从 `99. Debug` 迁移到 `6. Performance`，并保留在发行版中（属于性能选项而非作弊工具）。
+
+## 0.2.43 — 2026-12-08
+
+### Added
+- **多人与公平性护栏（`Limited` / `Boost`）**：
+  - 新增 `1. General / Mode`：`Boost` 为现有全场景叠加（单人默认）；`Limited` 只渲染本方数据链**当前仍持有实时航迹**的敌方单位。
+  - [FactionResolver.IsDetectedByLocalFaction](src/NOVISR/Targets/FactionResolver.cs) 直接调用游戏自身的 `FactionHQ.IsTargetBeingTracked(unit)`：目标不在 `FactionHQ.trackingDatabase`、或航迹最后更新超出游戏 4 秒新鲜度窗口（STALE）时一律不渲染。过滤仅作用于敌方**机动单位**（飞机/导弹/舰船/地面车辆），我方、中立、建筑与静态地物不受影响。
+  - [MultiplayerGuard](src/NOVISR/Core/MultiplayerGuard.cs)：`GameManager.gameState == GameState.Multiplayer` 且 `NetworkManagerNuclearOption.i.NetworkMode != Host` 时，客机强制 `Limited`，配置项不可修改，退出房间自动恢复进房前的 `Mode`。客机无法验证房主插件，因此“房主也使用 Boost”不可证明，只能采用安全默认值。
+- **诊断工具上锁（`99. Debug / UnlockCode`）**：
+  - [DebugGate](src/NOVISR/Core/DebugGate.cs)：`MaskDebug` / `MaskAll` / `ForceUnits` 与 `F8` 单位导出必须先在 `UnlockCode` 中输入开发者解锁码；未解锁时 [ConfigMenuPatch](src/NOVISR/UI/ConfigMenuPatch.cs) 只显示 `UnlockCode` 一项，其余选项隐藏且快捷键被忽略。解锁仅对本次会话有效，解锁后解锁码会从配置文件中清除。
+  - 无论是否解锁，多人模式下诊断工具一律强制关闭，配置文件中残留的 `true` 也会被压回 `false`。
+
+### Fixed
+- **目标停止满足条件后旧批次残留**：[TargetRegistry.ProcessUnitList](src/NOVISR/Targets/TargetRegistry.cs) 在 `TryResolveCategory` 返回 `false`（单位死亡或被 `Limited` 过滤）时会立即移除旧的 `UnitGroup`，避免单位被隐藏后仍以旧类别继续绘制。
+
+### Changed
+- 版本号提升至 `0.2.43`；README / 配置文档补充 `Mode`、`UnlockCode` 与多人规则说明。
+
 ## 0.2.42 — 2026-12-07
 
 ### Changed

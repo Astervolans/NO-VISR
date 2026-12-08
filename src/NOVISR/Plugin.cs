@@ -35,6 +35,7 @@ namespace NOVISR
             State = new VisrState();
             Registry = new TargetRegistry();
             Renderer = new VisrRenderer(Settings, State, Registry);
+            MultiplayerGuard.Bind(Settings);
 
             _harmony = new Harmony(VisrInfo.Guid);
             HarmonyInstance = _harmony;
@@ -51,7 +52,7 @@ namespace NOVISR
 
             gameObject.AddComponent<VisrController>();
 
-            Log.Always(VisrInfo.Name + " " + VisrInfo.Version + " loaded.");
+            Log.Always(VisrInfo.Name + " " + VisrInfo.DisplayVersion + " loaded.");
             Log.Always("Game dir: " + Paths.GameRootPath);
             Log.Always("Shader bundle: " + ShaderBundle.PluginDirectory());
         }
@@ -83,6 +84,8 @@ namespace NOVISR
             VisrRadialMenu.Cleanup();
             ConfigMenuPatch.Cleanup();
             HslColorDrawer.Cleanup();
+
+            MultiplayerGuard.Unbind();
 
             try
             {

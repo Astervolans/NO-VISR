@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using BepInEx;
+using BepInEx.Configuration;
 using HarmonyLib;
 using UnityEngine;
 using NOVISR.Core;
@@ -45,6 +46,9 @@ namespace NOVISR.UI
 
         private static FieldInfo _groupName;
         private static FieldInfo _groupSettings;
+
+        private static PropertyInfo _settingProperty;
+        private static bool _settingPropertyResolved;
 
         private static MethodInfo _drawPluginHeader;
         private static MethodInfo _openWebsite;
@@ -228,6 +232,13 @@ namespace NOVISR.UI
                 if (isCollapsed)
                     return;
 
+                if (MultiplayerGuard.ForcedLimited)
+                {
+                    GUILayout.Label(
+                        "Multiplayer session: VISR is locked to Limited mode for every player.",
+                        GUI.skin.label);
+                }
+
                 if (!(_psdCategories.GetValue(plugin) is IList categories))
                     return;
 
@@ -340,14 +351,18 @@ namespace NOVISR.UI
             if (!(_groupSettings.GetValue(group) is IList settings) || settings.Count == 0)
                 return;
 
+            List<object> visible = FilterGroupSettings(settings);
+            if (visible.Count == 0)
+                return;
+
             if (string.IsNullOrEmpty(key))
             {
-                DrawSettingsList(cm, settings);
+                DrawSettingsList(cm, visible);
                 return;
             }
 
             bool expanded = IsExpanded(key);
-            string label = (expanded ? "\u25BC " : "\u25B6 ") + displayName + " (" + settings.Count + ")";
+            string label = (expanded ? "\u25BC " : "\u25B6 ") + displayName + " (" + visible.Count + ")";
             if (GUILayout.Button(label, buttonStyle, GUILayout.ExpandWidth(true)))
             {
                 expanded = !expanded;
@@ -357,17 +372,78 @@ namespace NOVISR.UI
             if (!expanded)
                 return;
 
-            DrawSettingsList(cm, settings);
+            DrawSettingsList(cm, visible);
             GUILayout.Space(3f);
+        }
+
+        private static List<object> FilterGroupSettings(IList settings)
+        {
+            List<object> visible = new List<object>(settings.Count);
+            for (int i = 0; i < settings.Count; i++)
+            {
+                if (settings[i] != null)
+                    visible.Add(settings[i]);
+            }
+
+            return visible;
+        }
+
+        private static ConfigEntryBase GetConfigEntry(object settingEntry)
+        {
+            if (settingEntry == null)
+                return null;
+
+            try
+            {
+                if (_settingProperty == null && !_settingPropertyResolved)
+                {
+                    _settingPropertyResolved = true;
+                    Type type = settingEntry.GetType();
+                    while (type != null && _settingProperty == null)
+                    {
+                        _settingProperty = type.GetProperty(
+                            "Setting",
+                            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                        type = type.BaseType;
+                    }
+                }
+
+                return _settingProperty?.GetValue(settingEntry) as ConfigEntryBase;
+            }
+            catch
+            {
+                _settingPropertyResolved = true;
+                _settingProperty = null;
+                return null;
+            }
         }
 
         private static void DrawSettingsList(object cm, IList settings)
         {
+            VisrConfig config = Plugin.Settings;
             object[] args = new object[1];
             for (int i = 0; i < settings.Count; i++)
             {
                 args[0] = settings[i];
-                _cmDrawSingleSetting.Invoke(cm, args);
+
+                // Requirement: a guest cannot change the mode while the guard pins it.
+                bool locked = config != null &&
+                              MultiplayerGuard.ForcedLimited &&
+                              ReferenceEquals(GetConfigEntry(settings[i]), config.Mode);
+
+                if (locked)
+                    GUI.enabled = false;
+
+                try
+                {
+                    _cmDrawSingleSetting.Invoke(cm, args);
+                }
+                finally
+                {
+                    if (locked)
+                        GUI.enabled = true;
+                }
+
                 GUILayout.Space(2f);
             }
         }

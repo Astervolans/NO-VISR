@@ -6,6 +6,7 @@ using NOVISR.Core;
 using NOVISR.Rendering;
 using NOVISR.Targets;
 
+#if NOVISR_DEV
 namespace NOVISR.UI
 {
     /// <summary>
@@ -74,3 +75,5 @@ namespace NOVISR.UI
         }
     }
 }
+
+#endif

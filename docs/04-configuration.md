@@ -17,6 +17,20 @@
 | `StartEnabled` | `false` | 进入单人/多人任务时自动开启 |
 | `ToggleKey` | `V` | VISR 独立开关；径向菜单也可切换 |
 | `ShowHud` | `true` | 左上角 `VISR` 指示 |
+| `Mode` | `Limited` | `Limited` = 只渲染本方数据链当前仍持有实时航迹的敌方目标（默认）；`Boost` = 渲染场景内全部目标（仅单人）。多人一律强制 `Limited`，详见下节 |
+
+## 1.1 多人公平性（Limited / Boost）
+
+多人任务中，**所有玩家（含房主）**都会被强制切换为 `Limited`，配置菜单中的 `Mode` 置灰不可改；退出房间后自动恢复进房前的配置。
+
+- 判定条件只有一条：`GameManager.gameState == GameState.Multiplayer`。不再区分房主 / 客机，任何人都不享有豁免。
+- `Limited` 的敌方目标过滤直接调用游戏自身的 `FactionHQ.IsTargetBeingTracked(unit)`：
+  - 目标不在本方 `FactionHQ.trackingDatabase`（从未被探测到）→ 不渲染；
+  - 航迹最后更新超过游戏自身的 4 秒新鲜度窗口（STALE）→ 不渲染；
+  - 我方与中立目标不受影响。
+- 敌方**与中立**建筑在 `Limited` 下只有本方数据链持有实时航迹时才显示，未点亮直接隐藏（不再改走中立色）；我方建筑始终显示。机场静态结构（`AirbaseStructure`，没有独立航迹）在 `Limited` 下：我方基地保持建筑通道，非我方一律按固定基础设施（`Static`，与道路、地形附属物同一通道）绘制。
+- HUD：`Limited` 显示 `VISR`，`Boost` 显示 `VISR-Boost`。
+- `99. Debug` 下的全部诊断工具在多人模式下强制关闭，且发行版根本不包含这些代码。
 
 ## 2. Outline（统一轮廓）
 
@@ -72,7 +86,11 @@
 - 整个叠加层（物体/天空填充、轮廓、海岸线、噪点）都会随角度淡出。
 - 角度为 `180` 时等价于关闭限制；镜头位移或非常规投影下是近似值。
 
-## 99. Debug
+## 99. Debug（仅开发版）
+
+本分组**只存在于开发测试版**：`tools/build.ps1 -Dev`（等价于 `dotnet build -c Debug`，定义 `NOVISR_DEV`）。发行版 `dist/NOVISR.dll` 不包含这些配置、诊断覆盖层、ForceUnits 重绘与单位导出代码。
+
+开发版中这些选项直接可用，没有解锁步骤，也没有联机禁用限制：单人任务与本地/联机测试会话中都能开关诊断覆盖层、ForceUnits 与单位导出。
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |

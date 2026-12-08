@@ -2,13 +2,18 @@
 param(
     [string]$GameDir = $env:NUCLEAR_OPTION_DIR,
     [string]$Configuration = "Release",
-    [string]$Output = ""
+    [string]$Output = "",
+    # Development/test build: compiles the diagnostic surface (99. Debug, mask debug,
+    # force-unit redraw, unit dump) and stages into dist-dev/ instead of dist/.
+    [switch]$Dev
 )
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $project = Join-Path $root "src\NOVISR\NOVISR.csproj"
-$dist = if ($Output) { [System.IO.Path]::GetFullPath($Output) } else { Join-Path $root "dist" }
+if ($Dev) { $Configuration = "Debug" }
+$defaultDist = if ($Dev) { "dist-dev" } else { "dist" }
+$dist = if ($Output) { [System.IO.Path]::GetFullPath($Output) } else { Join-Path $root $defaultDist }
 $stage = Join-Path $root "out\build"
 $bundle = Join-Path $root "unity\Build\novisr.shaders"
 
@@ -28,7 +33,7 @@ if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 
-Write-Host "Building plugin (Release) -> $stage"
+Write-Host "Building plugin ($Configuration$(if ($Dev) { ', development build: diagnostics included' } else { ', release build: diagnostics stripped' })) -> $stage"
 dotnet build $project -c $Configuration -p:GameDir="$GameDir" -o $stage --nologo
 if ($LASTEXITCODE -ne 0) { throw "Plugin build failed." }
 
@@ -50,6 +55,10 @@ if (Test-Path $bundle) {
     Write-Host "Shader bundle copied from unity/Build."
 } elseif (Test-Path (Join-Path $dist "novisr.shaders")) {
     Write-Warning "unity/Build/novisr.shaders not found; keeping the existing dist/novisr.shaders."
+} elseif (Test-Path (Join-Path $root "dist\novisr.shaders")) {
+    # Dev build: reuse the shader bundle committed under dist/ instead of requiring Unity.
+    Copy-Item (Join-Path $root "dist\novisr.shaders") (Join-Path $dist "novisr.shaders") -Force
+    Write-Host "Shader bundle copied from dist (fallback for development builds)."
 } else {
     Write-Warning "No shader bundle found. Run tools/build-shaders.ps1 first."
 }
@@ -67,14 +76,16 @@ if (Test-Path $shaderBundle) {
     Write-Host ("novisr.shaders SHA256: " + (Get-FileHash $shaderBundle -Algorithm SHA256).Hash)
 }
 
-# Release manifest: one hash per file, SHA256SUMS-compatible.
-$sumFile = Join-Path $dist "SHA256SUMS"
-Get-ChildItem $dist -File |
-    Where-Object { $_.Name -ne "SHA256SUMS" } |
-    Sort-Object Name |
-    ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash, $_.Name } |
-    Set-Content -Encoding ASCII $sumFile
-Write-Host "Wrote dist\SHA256SUMS."
+if (-not $Dev) {
+    # Release manifest: one hash per file, SHA256SUMS-compatible.
+    $sumFile = Join-Path $dist "SHA256SUMS"
+    Get-ChildItem $dist -File |
+        Where-Object { $_.Name -ne "SHA256SUMS" } |
+        Sort-Object Name |
+        ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash, $_.Name } |
+        Set-Content -Encoding ASCII $sumFile
+    Write-Host "Wrote dist\SHA256SUMS."
+}
 
 Write-Host ""
 Write-Host "This script does NOT deploy to the game. Copy dist\ into BepInEx\plugins\NOVISR\ yourself."
