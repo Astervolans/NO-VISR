@@ -17,6 +17,19 @@
 | `StartEnabled` | `false` | 进入单人/多人任务时自动开启 |
 | `ToggleKey` | `V` | VISR 独立开关；径向菜单也可切换 |
 | `ShowHud` | `true` | 左上角 `VISR` 指示 |
+| `Mode` | `Boost` | `Boost` = 渲染场景内全部目标（单人默认）；`Limited` = 只渲染本方数据链当前仍持有实时航迹的敌方目标。多人客机强制 `Limited`，详见下节 |
+
+## 1.1 多人公平性（Limited / Boost）
+
+多人任务中，非房主的客户端会被强制切换为 `Limited`，且此时配置菜单中的 `Mode` 置灰不可改；退出房间后自动恢复进房前的配置。
+
+- 判定条件：`GameManager.gameState == GameState.Multiplayer` 且 `NetworkManagerNuclearOption.i.NetworkMode != NetworkMode.Host`。
+- `Limited` 的敌方目标过滤直接调用游戏自身的 `FactionHQ.IsTargetBeingTracked(unit)`：
+  - 目标不在本方 `FactionHQ.trackingDatabase`（从未被探测到）→ 不渲染；
+  - 航迹最后更新超过游戏自身的 4 秒新鲜度窗口（STALE）→ 不渲染；
+  - 我方与中立目标、建筑与静态地物不受影响。
+- 客机无法验证房主安装了哪些插件，因此“房主也使用 Boost”不可证明，只能采用安全默认值：一律 `Limited`。房主自身保留其配置模式。
+- `99. Debug` 下的全部诊断工具在多人模式下强制关闭。
 
 ## 2. Outline（统一轮廓）
 
@@ -74,8 +87,11 @@
 
 ## 99. Debug
 
+诊断工具需要先在 `UnlockCode` 中填入开发者解锁码（见 `DebugGate`）。未解锁时，本分组在配置菜单中只显示 `UnlockCode` 一项，其余选项不显示、不生效；快捷键同样被忽略。多人模式下无论是否解锁，这些工具都不会生效。
+
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
+| `UnlockCode` | *(空)* | 开发者解锁码；输入正确后本分组的其余选项才会出现 |
 | `MaskDebug` | `false` | 用半透明彩色覆盖显示 VISR mask 的类别；需要 VISR 激活 |
 | `MaskAll` | `false` | 诊断：忽略视锥和 LOD 剔除，把所有已注册目标画进 mask；需 MaskDebug |
 | `ForceUnits` | `false` | 诊断：水面后用 `ZTest Always` 重画单位批次，并在单位/entry 位置画方片标记；需 MaskDebug |

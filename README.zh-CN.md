@@ -43,8 +43,10 @@
 
 ## 预期的对平衡性影响
 
-- 使用本 Mod 的玩家可能在**低能见度（如浓雾、云层等）场景**下获得额外的视觉态势感知优势，这也是本 Mod 的主要核心功能；
-- 本 Mod 不修改任何雷达、传感器索敌、武器性能、伤害或视距逻辑，仅基于场景几何体做视觉轮廓叠加，因此**对游戏整体平衡性影响极小**。
+- 使用本 Mod 的玩家会在**低能见度（如浓雾、云层等）场景**下获得额外的视觉态势感知能力，这是本 Mod 的核心功能；本 Mod 不修改任何雷达、传感器索敌、武器性能、伤害或视距逻辑，仅对客户端已有的场景几何体做视觉轮廓叠加。
+- **`Limited` 模式受数据链约束。** 敌方飞机、舰船、地面车辆与导弹只有在本方阵营 `FactionHQ.trackingDatabase` 中存在实时航迹时才会被绘制——判定直接调用游戏自身的 `FactionHQ.IsTargetBeingTracked`（4 秒新鲜度窗口）。未被探测或已 STALE 的目标完全不渲染，因此 VISR 不可能暴露超出本机传感器与数据链已知范围的目标。
+- **`Boost` 模式是经典的全场景叠加，仅属于单人功能。** 多人客机（非房主）会被强制锁定为 `Limited`：客户端无法验证房主安装了哪些插件，因此“房主也用 Boost”无法被证明，只能采用安全默认值。联机期间模式不可修改，退出房间后自动恢复原配置。
+- **诊断工具全部上锁。** MaskDebug、ForceUnits、MaskAll 与单位导出需要开发者解锁码；未解锁时这些选项在配置菜单中不显示，且无论是否解锁，多人模式下一律禁用。
 
 ---
 
@@ -92,7 +94,7 @@
 
 ---
 
-## 默认配置一览（`0.2.42`）
+## 默认配置一览（`0.2.43`）
 
 | 分组 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -100,6 +102,7 @@
 | | `StartEnabled` | `false` | 进入任务时自动启用 VISR |
 | | `ShowHud` | `true` | 左上角状态指示 |
 | | `ColorMode` | `FullColor` | `FullColor`（全彩阵营分色） / `Monochrome`（单色统一轮廓） |
+| | `Mode` | `Boost` | `Boost`（全场景，单人）/ `Limited`（数据链约束；多人客机强制） |
 | `2. Shared Style` | `Width` | `0.89` | 轮廓线宽（像素，`0.5–6.0`） |
 | | `Intensity` | `0.42` | 轮廓亮度乘数（`0–5.0`） |
 | `3. Monochrome` | `OutlineColor` / `ObjectColor` / `SkyColor` | `#4CE6FF` / `#0F4773` / `#0D2985` | 单色模式下的轮廓、物体填充与天空填充颜色 |
@@ -114,8 +117,9 @@
 | | `PropMaxDistance` / `BuildingMaxDistance` | `30000` / `30000` | 静态杂物 / 建筑与景物最大距离（米，`0 = 不限制`） |
 | | `MinDetailPixels` | `1.2` | 静态杂物 / 景物最小投影像素半径（`0 = 关闭`） |
 | | `UnitMaxDistance` / `UnitMinDetailPixels` | `0` / `0` | 活动单位最大距离与最小投影像素半径（默认关闭以保证目标稳定可见） |
-| `99. Debug` | `MaskDebug` / `MaskAll` / `ForceUnits` / `ExperimentalConeCulling` | `false` | 调试视图、强制重绘与实验性圆锥裁剪 |
-| | `ExportUnitsKey` | `F8` | 导出当前场景注册单位清单 |
+| `99. Debug` | `UnlockCode` | *(空)* | 开发者解锁码；未输入时 `99. Debug` 下的选项不显示且不生效，多人模式下永不生效 |
+| | `MaskDebug` / `MaskAll` / `ForceUnits` / `ExperimentalConeCulling` | `false` | 调试视图、强制重绘与实验性圆锥裁剪（需 `UnlockCode`） |
+| | `ExportUnitsKey` | `F8` | 导出当前场景注册单位清单（需 `UnlockCode`） |
 
 ---
 

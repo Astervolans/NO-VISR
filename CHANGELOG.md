@@ -3,6 +3,23 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.43 — 2026-12-08
+
+### Added
+- **多人与公平性护栏（`Limited` / `Boost`）**：
+  - 新增 `1. General / Mode`：`Boost` 为现有全场景叠加（单人默认）；`Limited` 只渲染本方数据链**当前仍持有实时航迹**的敌方单位。
+  - [FactionResolver.IsDetectedByLocalFaction](src/NOVISR/Targets/FactionResolver.cs) 直接调用游戏自身的 `FactionHQ.IsTargetBeingTracked(unit)`：目标不在 `FactionHQ.trackingDatabase`、或航迹最后更新超出游戏 4 秒新鲜度窗口（STALE）时一律不渲染。过滤仅作用于敌方**机动单位**（飞机/导弹/舰船/地面车辆），我方、中立、建筑与静态地物不受影响。
+  - [MultiplayerGuard](src/NOVISR/Core/MultiplayerGuard.cs)：`GameManager.gameState == GameState.Multiplayer` 且 `NetworkManagerNuclearOption.i.NetworkMode != Host` 时，客机强制 `Limited`，配置项不可修改，退出房间自动恢复进房前的 `Mode`。客机无法验证房主插件，因此“房主也使用 Boost”不可证明，只能采用安全默认值。
+- **诊断工具上锁（`99. Debug / UnlockCode`）**：
+  - [DebugGate](src/NOVISR/Core/DebugGate.cs)：`MaskDebug` / `MaskAll` / `ForceUnits` 与 `F8` 单位导出必须先在 `UnlockCode` 中输入开发者解锁码；未解锁时 [ConfigMenuPatch](src/NOVISR/UI/ConfigMenuPatch.cs) 只显示 `UnlockCode` 一项，其余选项隐藏且快捷键被忽略。
+  - 无论是否解锁，多人模式下诊断工具一律强制关闭，配置文件中残留的 `true` 也会被压回 `false`。
+
+### Fixed
+- **目标停止满足条件后旧批次残留**：[TargetRegistry.ProcessUnitList](src/NOVISR/Targets/TargetRegistry.cs) 在 `TryResolveCategory` 返回 `false`（单位死亡或被 `Limited` 过滤）时会立即移除旧的 `UnitGroup`，避免单位被隐藏后仍以旧类别继续绘制。
+
+### Changed
+- 版本号提升至 `0.2.43`；README / 配置文档补充 `Mode`、`UnlockCode` 与多人规则说明。
+
 ## 0.2.42 — 2026-12-07
 
 ### Changed

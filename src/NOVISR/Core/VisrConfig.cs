@@ -12,6 +12,25 @@ namespace NOVISR.Core
     }
 
     /// <summary>
+    /// How much of the scene VISR is allowed to reveal.
+    /// <para>
+    /// <b>Boost</b> renders every unit the scene contains, regardless of whether the
+    /// player's faction has detected it. It is the single-player behaviour.
+    /// </para>
+    /// <para>
+    /// <b>Limited</b> renders friendly and neutral targets plus only those enemy
+    /// targets the local faction's own datalink (<c>FactionHQ.trackingDatabase</c>)
+    /// currently holds a live track for. Undetected or stale enemy units are never
+    /// drawn, so VISR can never reveal more than the aircraft's own sensors would.
+    /// </para>
+    /// </summary>
+    internal enum VisrMode
+    {
+        Boost = 0,
+        Limited = 1,
+    }
+
+    /// <summary>
     /// Hierarchical user-facing settings supporting both Monochrome (unified
     /// outline) and FullColor (3-faction broad units + environment) modes, plus
     /// effects, cockpit see-through overlay and performance culling budgets.
@@ -46,6 +65,7 @@ namespace NOVISR.Core
         internal readonly ConfigEntry<bool> StartEnabled;
         internal readonly ConfigEntry<bool> ShowHud;
         internal readonly ConfigEntry<VisrColorMode> ColorMode;
+        internal readonly ConfigEntry<VisrMode> Mode;
 
         // ------------------------------------------------------------------
         // 2. Shared Style
@@ -108,6 +128,7 @@ namespace NOVISR.Core
         // ------------------------------------------------------------------
         // 99. Debug
         // ------------------------------------------------------------------
+        internal readonly ConfigEntry<string> DebugUnlockCode;
         internal readonly ConfigEntry<bool> MaskDebug;
         internal readonly ConfigEntry<bool> MaskAll;
         internal readonly ConfigEntry<bool> ForceUnits;
@@ -125,6 +146,8 @@ namespace NOVISR.Core
                 Desc("Show the small VISR indicator in the top-left corner while VISR is active.", 70));
             ColorMode = file.Bind("1. General", "ColorMode", VisrColorMode.FullColor,
                 Desc("Monochrome = unified outline/fill (uses 3. Monochrome). FullColor = faction colours (uses 4. Full Color - *).", 60));
+            Mode = file.Bind("1. General", "Mode", VisrMode.Boost,
+                Desc("Boost = render every target the scene contains (single-player default). Limited = only render enemy targets your faction's datalink currently tracks; undetected and stale contacts stay hidden. Multiplayer guests are always forced to Limited.", 85));
 
             // -- 2. Shared Style -------------------------------------------
             OutlineWidth = file.Bind("2. Shared Style", "Width", 0.89f,
@@ -222,6 +245,8 @@ namespace NOVISR.Core
                     new AcceptableValueRange<float>(0f, 6f)));
 
             // -- 99. Debug -------------------------------------------------
+            DebugUnlockCode = file.Bind("99. Debug", "UnlockCode", "",
+                Desc("Developer unlock code. The diagnostic tools below only appear and only work after this code is entered. Debug tools are always disabled in multiplayer.", 200));
             MaskDebug = file.Bind("99. Debug", "MaskDebug", false,
                 Desc("Overlay a colour-coded view of the VISR mask on the scene. Requires VISR to be active.", 100));
             MaskAll = file.Bind("99. Debug", "MaskAll", false,

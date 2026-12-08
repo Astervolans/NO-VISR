@@ -64,6 +64,7 @@ namespace NOVISR.Targets
         private PhysicMaterial _terrainMaterial;
         private bool _terrainMaterialResolved;
         private Faction _localFaction;
+        private FactionHQ _localHq;
         private float _nextUnitRefresh;
         private float _nextHiddenUnitScan;
         private float _nextTerrainRetry;
@@ -1640,7 +1641,9 @@ namespace NOVISR.Targets
 
         private void RefreshUnits(float now)
         {
+            MultiplayerGuard.EnsureUpdated();
             _localFaction = FactionResolver.GetLocalFaction();
+            _localHq = FactionResolver.GetLocalHQ();
             _seenUnits.Clear();
             _lodGroupCache.Clear();
 
@@ -1714,7 +1717,13 @@ namespace NOVISR.Targets
                 if (!_seenUnits.Add(unit))
                     continue;
                 if (!TryResolveCategory(unit, out VisrCategory category))
+                {
+                    // A unit that stops qualifying (dead, filtered out, or — in Limited
+                    // mode — no longer tracked by the local datalink) must drop its old
+                    // group immediately, otherwise the previous category keeps drawing it.
+                    _unitGroups.Remove(unit);
                     continue;
+                }
 
                 if (_unitGroups.TryGetValue(unit, out UnitGroup group))
                 {
@@ -1824,25 +1833,47 @@ namespace NOVISR.Targets
             {
                 category = FactionResolver.Resolve(unit, _localFaction, _airbases,
                     VisrCategory.UnitAirFriendly, VisrCategory.UnitAirEnemy, VisrCategory.UnitNeutral);
-                return true;
+                return LimitedAllows(unit, category);
             }
 
             if (unit is Ship)
             {
                 category = FactionResolver.Resolve(unit, _localFaction, _airbases,
                     VisrCategory.UnitSeaFriendly, VisrCategory.UnitSeaEnemy, VisrCategory.UnitNeutral);
-                return true;
+                return LimitedAllows(unit, category);
             }
 
             if (unit is GroundVehicle)
             {
                 category = FactionResolver.Resolve(unit, _localFaction, _airbases,
                     VisrCategory.UnitGroundFriendly, VisrCategory.UnitGroundEnemy, VisrCategory.UnitNeutral);
-                return true;
+                return LimitedAllows(unit, category);
             }
 
             category = VisrCategory.None;
             return false;
+        }
+
+        /// <summary>
+        /// Limited-mode gate for mobile units. Friendly and neutral traffic is always
+        /// drawn; enemy units are only drawn while the local faction's own datalink
+        /// holds a live track for them. Buildings and static structures are not filtered
+        /// here: their ownership follows the airbase they stand on, which the game
+        /// already displays on the map.
+        /// </summary>
+        private bool LimitedAllows(Unit unit, VisrCategory category)
+        {
+            if (category != VisrCategory.UnitAirEnemy &&
+                category != VisrCategory.UnitSeaEnemy &&
+                category != VisrCategory.UnitGroundEnemy)
+            {
+                return true;
+            }
+
+            if (!MultiplayerGuard.LimitedActive)
+                return true;
+
+            return FactionResolver.IsDetectedByLocalFaction(unit, _localHq);
         }
 
         private UnitGroup BuildUnitGroup(Unit unit, VisrCategory category)

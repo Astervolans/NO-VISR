@@ -72,6 +72,12 @@ namespace NOVISR.UI
             if (config == null || state == null)
                 return;
 
+            // Fairness guard first: it decides whether this client is allowed to use
+            // Boost at all, then the debug gate forces every diagnostic toggle off when
+            // the tools are locked or the player is in a multiplayer session.
+            MultiplayerGuard.EnsureUpdated();
+            DebugGate.EnsureUpdated(config);
+
             bool inMission = IsInMission();
 
             if (!inMission)
@@ -90,7 +96,7 @@ namespace NOVISR.UI
                 return;
             }
 
-            if (config.ExportUnitsKey.Value.IsDown() && IsInputAvailable())
+            if (DebugGate.Allowed && config.ExportUnitsKey.Value.IsDown() && IsInputAvailable())
                 VisrUnitDump.Export();
         }
 
@@ -143,7 +149,7 @@ namespace NOVISR.UI
             float y = 16f;
             if (showHud)
             {
-                GUI.Label(new Rect(16f, y, 160f, 24f), "VISR", _style);
+                GUI.Label(new Rect(16f, y, 260f, 24f), HudLabel(), _style);
                 y += 26f;
             }
 
@@ -172,6 +178,17 @@ namespace NOVISR.UI
 
                 DrawMaskLegend(new Rect(16f, y, 190f, DebugLabels.Length * 16f + 12f));
             }
+        }
+
+        private static string HudLabel()
+        {
+            if (MultiplayerGuard.ForcedLimited)
+                return "VISR  LIMITED  [MP]";
+
+            if (MultiplayerGuard.LimitedActive)
+                return "VISR  LIMITED";
+
+            return "VISR";
         }
 
         private void DrawMaskLegend(Rect panel)

@@ -35,6 +35,7 @@ namespace NOVISR
             State = new VisrState();
             Registry = new TargetRegistry();
             Renderer = new VisrRenderer(Settings, State, Registry);
+            MultiplayerGuard.Bind(Settings);
 
             _harmony = new Harmony(VisrInfo.Guid);
             HarmonyInstance = _harmony;
@@ -83,6 +84,9 @@ namespace NOVISR
             VisrRadialMenu.Cleanup();
             ConfigMenuPatch.Cleanup();
             HslColorDrawer.Cleanup();
+
+            MultiplayerGuard.Unbind();
+            DebugGate.Lock();
 
             try
             {

@@ -23,6 +23,51 @@ namespace NOVISR.Targets
         }
 
         /// <summary>
+        /// The local player's faction HQ, which owns the datalink/tracking database.
+        /// </summary>
+        internal static FactionHQ GetLocalHQ()
+        {
+            try
+            {
+                if (GameManager.GetLocalHQ(out FactionHQ hq) && hq != null)
+                    return hq;
+            }
+            catch
+            {
+                // Game state is not ready yet.
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// True when the local faction's datalink currently holds a live contact for the
+        /// unit. This is the game's own detection state:
+        /// <c>FactionHQ.IsTargetBeingTracked</c> returns false when the unit is absent
+        /// from <c>FactionHQ.trackingDatabase</c> or when its last spot is older than the
+        /// game's four-second freshness window. Limited mode uses this so VISR can never
+        /// reveal more than the aircraft's own sensors and datalink already know.
+        /// </summary>
+        internal static bool IsDetectedByLocalFaction(Unit unit, FactionHQ localHq)
+        {
+            if (unit == null || localHq == null)
+                return false;
+
+            try
+            {
+                if (localHq.trackingDatabase == null)
+                    return false;
+
+                return localHq.IsTargetBeingTracked(unit);
+            }
+            catch
+            {
+                // Fail closed: an unreadable tracking database must not expose targets.
+                return false;
+            }
+        }
+
+        /// <summary>
         /// Resolves the faction channel for a unit, using the caller's channel
         /// set (building or mobile unit). Unresolvable targets fall back to the
         /// neutral channel and still get a solid mask entry, so their silhouette
