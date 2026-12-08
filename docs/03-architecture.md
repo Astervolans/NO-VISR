@@ -31,13 +31,15 @@ src/NOVISR/
 │   ├── VisrTuning.cs         最简版固定调参（道具尺寸/天空深度/羽化/噪点帧率）
 │   ├── VisrState.cs          VISR 开关（独立于夜视）
 │   ├── VisrCategory.cs       mask 通道枚举 + 判定扩展
+│   ├── MultiplayerGuard.cs   多人检测 / 客机强制 Limited / 退出恢复配置
+│   ├── DebugGate.cs          诊断工具解锁码 + 多人强制关闭
 │   ├── Log.cs                日志门面
 │   └── ColorUtil.cs          sRGB -> linear
 ├── Targets/
 │   ├── TargetRegistry.cs     地图静态扫描 + 4Hz 单位刷新 + 水来源
 │   ├── TargetBuilder.cs      renderer -> solid submesh 列表
 │   ├── SolidClassifier.cs    材质不透明性缓存
-│   ├── FactionResolver.cs    友方/敌方/中立
+│   ├── FactionResolver.cs    友方/敌方/中立 + 数据链探测判定（trackingDatabase）
 │   ├── WaterSource.cs        水面 mesh + matrix（优先游戏水面，缺失时用代理 quad）
 │   └── TargetEntry.cs        renderer 条目
 ├── Rendering/
@@ -48,7 +50,10 @@ src/NOVISR/
 │   ├── Palette.cs            配置 -> 统一轮廓/两种填充的最终颜色
 │   └── ShaderIds.cs          PropertyToID 常量
 └── UI/
-    ├── VisrController.cs     按键、输入门控、左上角 HUD、mask 调试图例
+    ├── VisrController.cs     按键、输入门控、左上角 HUD（含 LIMITED 标识）、mask 调试图例
+    ├── ConfigMenuPatch.cs    可折叠分组 + 未解锁时隐藏 99. Debug + 联机锁定 Mode
+    ├── HslColorDrawer.cs     颜色项 HSL 取色器
+    ├── VisrUnitDump.cs       诊断单位导出（需解锁码）
     └── VisrRadialMenu.cs     径向菜单 Harmony 注入
 ```
 
