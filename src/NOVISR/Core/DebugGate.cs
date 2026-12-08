@@ -49,7 +49,19 @@ namespace NOVISR.Core
                         string.Equals(code.Trim(), UnlockCode, StringComparison.Ordinal))
                     {
                         _unlocked = true;
-                        Log.Always("VISR diagnostic tools unlocked.");
+
+                        // Never leave the code sitting in the config file: unlocking lasts
+                        // for this session only, and the plaintext must not survive a restart.
+                        try
+                        {
+                            config.DebugUnlockCode.Value = string.Empty;
+                        }
+                        catch
+                        {
+                            // Cosmetic only.
+                        }
+
+                        Log.Always("VISR diagnostic tools unlocked for this session.");
                     }
                 }
                 catch (Exception e)
