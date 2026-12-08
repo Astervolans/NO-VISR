@@ -23,7 +23,10 @@ namespace NOVISR.Core
 
         private const int PreferredActionId = 9100;
         private const string NightVisActionName = "Night Vis";
-        private const string SeededPrefKey = "NOVISR_RewiredDefaultSeeded_v2";
+        // v3: v2 was written before the binding existed, so anyone whose first seeding
+        // failed carries a stale "already seeded" marker with no binding. Bumping the key
+        // gives those installs exactly one fresh seeding attempt under the fixed logic.
+        private const string SeededPrefKey = "NOVISR_RewiredDefaultSeeded_v3";
 
         private static readonly FieldInfo UserDataField =
             AccessTools.Field(typeof(InputManager_Base), "_userData");
