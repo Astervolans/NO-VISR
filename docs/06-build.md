@@ -79,7 +79,7 @@ dist/
 | 构建 | 宏 | 输出 | 包含 `99. Debug` |
 | --- | --- | --- | --- |
 | Release（默认） | — | `dist/` | 否 |
-| Debug / `-Dev` | `NOVISR_DEV` | `dist-dev/` | 是（仍需解锁码） |
+| Debug / `-Dev` | `NOVISR_DEV` | `dist-dev/` | 是（无需解锁码） |
 
 ## 4. 一键构建
 

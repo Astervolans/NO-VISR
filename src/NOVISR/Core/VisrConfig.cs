@@ -130,7 +130,6 @@ namespace NOVISR.Core
         // 99. Debug - development builds only (see Diag)
         // ------------------------------------------------------------------
 #if NOVISR_DEV
-        internal readonly ConfigEntry<string> DebugUnlockCode;
         internal readonly ConfigEntry<bool> MaskDebug;
         internal readonly ConfigEntry<bool> MaskAll;
         internal readonly ConfigEntry<bool> ForceUnits;
@@ -250,8 +249,6 @@ namespace NOVISR.Core
 
 #if NOVISR_DEV
             // -- 99. Debug (development builds only) ------------------------
-            DebugUnlockCode = file.Bind("99. Debug", "UnlockCode", "",
-                Desc("Developer unlock code. The diagnostic tools below only appear and only work after this code is entered.", 200));
             MaskDebug = file.Bind("99. Debug", "MaskDebug", false,
                 Desc("Overlay a colour-coded view of the VISR mask on the scene. Requires VISR to be active.", 100));
             MaskAll = file.Bind("99. Debug", "MaskAll", false,

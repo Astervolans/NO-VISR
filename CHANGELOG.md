@@ -3,6 +3,12 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.45 — 2026-12-08
+
+### Changed
+- **开发版移除 debug 解锁码与多人禁用限制**：删除 `DebugGate` 与 `99. Debug / UnlockCode`；`MaskDebug` / `MaskAll` / `ForceUnits` / `ExportUnitsKey` 在开发版中直接可用，不再需要输入密码，也不再因处于多人会话而被强制关闭。发行版仍然完全不包含这些代码（`NOVISR_DEV` 不定义），因此面向玩家的公平性约束不变。
+- 配置菜单不再需要在解锁前隐藏 `99. Debug` 条目；`MultiplayerGuard` 对 `Mode` 的联机锁定保持原样。
+
 ## 0.2.44 — 2026-12-08
 
 ### Changed

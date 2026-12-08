@@ -78,9 +78,6 @@ namespace NOVISR.UI
 
             // Fairness guard: multiplayer sessions are pinned to Limited for everyone.
             MultiplayerGuard.EnsureUpdated();
-#if NOVISR_DEV
-            DebugGate.EnsureUpdated(config);
-#endif
 
             bool inMission = IsInMission();
 
@@ -101,7 +98,7 @@ namespace NOVISR.UI
             }
 
 #if NOVISR_DEV
-            if (DebugGate.Allowed && config.ExportUnitsKey.Value.IsDown() && IsInputAvailable())
+            if (config.ExportUnitsKey.Value.IsDown() && IsInputAvailable())
                 VisrUnitDump.Export();
 #endif
         }

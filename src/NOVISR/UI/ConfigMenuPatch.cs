@@ -19,10 +19,6 @@ namespace NOVISR.UI
     {
         private const string FullColorPrefix = "4. Full Color - ";
         private const string FullColorGroupKey = "4. Full Color";
-#if NOVISR_DEV
-        private const string DebugGroupPrefix = "99. Debug";
-        private const string DebugUnlockKey = "UnlockCode";
-#endif
 
         private static readonly string[] FullColorOrder =
         {
@@ -355,7 +351,7 @@ namespace NOVISR.UI
             if (!(_groupSettings.GetValue(group) is IList settings) || settings.Count == 0)
                 return;
 
-            List<object> visible = FilterGroupSettings(key, settings);
+            List<object> visible = FilterGroupSettings(settings);
             if (visible.Count == 0)
                 return;
 
@@ -380,53 +376,14 @@ namespace NOVISR.UI
             GUILayout.Space(3f);
         }
 
-        /// <summary>
-        /// Hides every diagnostic entry behind the unlock code: while the gate is locked
-        /// the "99. Debug" section only shows the code field itself. Release builds have
-        /// no diagnostic entries at all, so the filter is a no-op there.
-        /// </summary>
-        private static List<object> FilterGroupSettings(string groupKey, IList settings)
+        private static List<object> FilterGroupSettings(IList settings)
         {
-#if NOVISR_DEV
-            bool hideDebug = groupKey != null &&
-                             groupKey.StartsWith(DebugGroupPrefix, StringComparison.Ordinal) &&
-                             !DebugGate.Unlocked;
-#endif
-
             List<object> visible = new List<object>(settings.Count);
             for (int i = 0; i < settings.Count; i++)
             {
-                object entry = settings[i];
-                if (entry == null)
-                    continue;
-
-#if NOVISR_DEV
-                if (hideDebug)
-                {
-                    ConfigEntryBase configEntry = GetConfigEntry(entry);
-                    if (configEntry == null ||
-                        !string.Equals(configEntry.Definition.Key, DebugUnlockKey, StringComparison.Ordinal))
-                    {
-                        continue;
-                    }
-                }
-#endif
-
-                visible.Add(entry);
+                if (settings[i] != null)
+                    visible.Add(settings[i]);
             }
-
-#if NOVISR_DEV
-            // If the entry wrapper cannot be inspected at all (ConfigurationManager layout
-            // changed), fall back to showing everything instead of hiding the section.
-            if (hideDebug && visible.Count == 0)
-            {
-                for (int i = 0; i < settings.Count; i++)
-                {
-                    if (settings[i] != null)
-                        visible.Add(settings[i]);
-                }
-            }
-#endif
 
             return visible;
         }

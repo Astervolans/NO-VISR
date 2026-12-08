@@ -33,7 +33,6 @@ src/NOVISR/
 │   ├── VisrCategory.cs       mask 通道枚举 + 判定扩展
 │   ├── MultiplayerGuard.cs   多人检测 / 全员强制 Limited / 退出恢复配置
 │   ├── Diag.cs               编译期开关：发行版无诊断代码
-│   ├── DebugGate.cs          诊断工具解锁码 + 多人强制关闭（仅开发版）
 │   ├── Log.cs                日志门面
 │   └── ColorUtil.cs          sRGB -> linear
 ├── Targets/
@@ -54,7 +53,7 @@ src/NOVISR/
     ├── VisrController.cs     按键、输入门控、左上角 HUD（含 LIMITED 标识）、mask 调试图例
     ├── ConfigMenuPatch.cs    可折叠分组 + 未解锁时隐藏 99. Debug + 联机锁定 Mode
     ├── HslColorDrawer.cs     颜色项 HSL 取色器
-    ├── VisrUnitDump.cs       诊断单位导出（需解锁码）
+    ├── VisrUnitDump.cs       诊断单位导出（仅开发版）
     └── VisrRadialMenu.cs     径向菜单 Harmony 注入
 ```
 

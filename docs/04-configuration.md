@@ -90,11 +90,10 @@
 
 本分组**只存在于开发测试版**：`tools/build.ps1 -Dev`（等价于 `dotnet build -c Debug`，定义 `NOVISR_DEV`）。发行版 `dist/NOVISR.dll` 不包含这些配置、诊断覆盖层、ForceUnits 重绘与单位导出代码。
 
-开发版中，诊断工具需要先在 `UnlockCode` 中填入开发者解锁码（见 `DebugGate`）。未解锁时，本分组在配置菜单中只显示 `UnlockCode` 一项，其余选项不显示、不生效；快捷键同样被忽略。多人模式下无论是否解锁，这些工具都不会生效。
+开发版中这些选项直接可用，没有解锁步骤，也没有联机禁用限制：单人任务与本地/联机测试会话中都能开关诊断覆盖层、ForceUnits 与单位导出。
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
-| `UnlockCode` | *(空)* | 开发者解锁码；输入正确后本分组的其余选项才会出现 |
 | `MaskDebug` | `false` | 用半透明彩色覆盖显示 VISR mask 的类别；需要 VISR 激活 |
 | `MaskAll` | `false` | 诊断：忽略视锥和 LOD 剔除，把所有已注册目标画进 mask；需 MaskDebug |
 | `ForceUnits` | `false` | 诊断：水面后用 `ZTest Always` 重画单位批次，并在单位/entry 位置画方片标记；需 MaskDebug |

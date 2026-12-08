@@ -47,7 +47,7 @@
 - **`Limited` 是默认模式，并受数据链约束。** 敌方飞机、舰船、地面车辆与导弹只有在本方阵营 `FactionHQ.trackingDatabase` 中存在实时航迹时才会被绘制——判定直接调用游戏自身的 `FactionHQ.IsTargetBeingTracked`（4 秒新鲜度窗口）。未被探测或已 STALE 的目标完全不渲染，因此 VISR 不可能暴露超出本机传感器与数据链已知范围的目标。敌方建筑与机场结构在 `Limited` 下同样失去敌我识别：轮廓保留，但改走中立通道，除非数据链持有实时航迹。
 - **多人模式一律 `Limited`，房主与客机相同。** 只要进入联机会话，VISR 就固定为 `Limited`，模式项在联机期间锁定，退出房间后恢复进房前的配置。这是一条统一规则，不再依赖房主判定，任何人都没有豁免。
 - **`Boost` 模式是经典的全场景叠加，仅属于单人功能。** 开启时 HUD 显示 `VISR-Boost`，默认的 `Limited` 模式保持普通 `VISR` 标识。
-- **诊断工具不进入发行版。** MaskDebug、ForceUnits、MaskAll 与单位导出只在开发版（`tools/build.ps1 -Dev`）中编译；开发版里仍需解锁码，且多人模式下一律禁用。
+- **诊断工具不进入发行版。** MaskDebug、ForceUnits、MaskAll 与单位导出只在开发版（`tools/build.ps1 -Dev`）中编译，发行版 DLL 中不存在任何痕迹；开发版无需解锁码，单人与本地联机测试时可直接使用。
 
 ---
 
@@ -95,7 +95,7 @@
 
 ---
 
-## 默认配置一览（`0.2.44`）
+## 默认配置一览（`0.2.45`）
 
 | 分组 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -119,7 +119,7 @@
 | | `MinDetailPixels` | `1.2` | 静态杂物 / 景物最小投影像素半径（`0 = 关闭`） |
 | | `UnitMaxDistance` / `UnitMinDetailPixels` | `0` / `0` | 活动单位最大距离与最小投影像素半径（默认关闭以保证目标稳定可见） |
 | | `ExperimentalConeCulling` | `false` | 实验性 CPU 圆锥裁剪（近距离大物体可能闪烁） |
-| `99. Debug` | `UnlockCode` / `MaskDebug` / `MaskAll` / `ForceUnits` / `ExportUnitsKey` | — | **仅开发版**（`tools/build.ps1 -Dev`）；发行版 DLL 中不存在这些配置。开发版中仍需解锁码，且多人模式下永不生效 |
+| `99. Debug` | `MaskDebug` / `MaskAll` / `ForceUnits` / `ExportUnitsKey` | `false` / `F8` | **仅开发版**（`tools/build.ps1 -Dev`）；发行版 DLL 中不存在这些配置，开发版中无需解锁码即可使用 |
 
 ---
 

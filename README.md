@@ -47,7 +47,7 @@
 - **`Limited` is the default mode and is datalink-gated.** Enemy aircraft, ships, ground vehicles and missiles are only drawn while the player's own faction `FactionHQ.trackingDatabase` holds a live contact for them — the same four-second freshness window the game itself uses for `FactionHQ.IsTargetBeingTracked`. Undetected and stale contacts are never rendered, so VISR cannot reveal more than the aircraft's own sensors and datalink already know. Enemy buildings and airbase structures lose their hostile identification in this mode: they keep their silhouette but are drawn with the neutral channel unless the datalink holds a live track.
 - **Multiplayer is always `Limited` — for host and guest alike.** Any networked session pins VISR to `Limited`, the mode entry is locked while connected, and the configured mode is restored when the session ends. This is a flat rule rather than a host check, so no player can claim an exemption.
 - **`Boost` mode is the classic full-scene overlay and is a single-player feature.** When it is active the HUD reads `VISR-Boost`; the default `Limited` mode keeps the plain `VISR` badge.
-- **Diagnostic tools are not part of the release build.** Mask debug, force-unit redraw, the mask-all bypass and the on-disk unit dump are compiled only into development builds (`tools/build.ps1 -Dev`), need a developer unlock code there, and stay disabled in multiplayer.
+- **Diagnostic tools are not part of the release build.** Mask debug, force-unit redraw, the mask-all bypass and the on-disk unit dump are compiled only into development builds (`tools/build.ps1 -Dev`); the release DLL contains no trace of them. Development builds expose them without any unlock step, so they can be used for testing in single player and in a local multiplayer session alike.
 
 ---
 
@@ -95,7 +95,7 @@
 
 ---
 
-## Default Settings (`0.2.44`)
+## Default Settings (`0.2.45`)
 
 | Section | Setting | Default | Description |
 | --- | --- | --- | --- |
@@ -119,7 +119,7 @@
 | | `MinDetailPixels` | `1.2` | Minimum projected radius (px, `0 = disabled`) for static clutter |
 | | `UnitMaxDistance` / `UnitMinDetailPixels` | `0` / `0` | Active unit distance & pixel thresholds (`0 = disabled` for pop-free tracking) |
 | | `ExperimentalConeCulling` | `false` | Experimental CPU cone culling (can pop on close objects) |
-| `99. Debug` | `UnlockCode` / `MaskDebug` / `MaskAll` / `ForceUnits` / `ExportUnitsKey` | — | **Development builds only** (`tools/build.ps1 -Dev`). Not present in the release DLL; in dev builds they require the unlock code and never work in multiplayer |
+| `99. Debug` | `MaskDebug` / `MaskAll` / `ForceUnits` / `ExportUnitsKey` | `false` / `F8` | **Development builds only** (`tools/build.ps1 -Dev`). Not present in the release DLL; in dev builds they are available immediately (no unlock code) |
 
 ---
 
