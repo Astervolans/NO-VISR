@@ -1839,14 +1839,16 @@ namespace NOVISR.Targets
                 category = FactionResolver.Resolve(unit, _localFaction, _airbases,
                     VisrCategory.BuildingFriendly, VisrCategory.BuildingEnemy, VisrCategory.BuildingNeutral);
 
-                // Limited mode never tags a structure as hostile unless the local
-                // datalink has a live contact for it; the silhouette itself stays so
-                // the overlay keeps working as synthetic vision.
-                if (category == VisrCategory.BuildingEnemy &&
-                    MultiplayerGuard.LimitedActive &&
+                // Limited mode only reveals a structure once the local datalink holds a
+                // live contact for it. Undetected enemy AND neutral buildings are hidden
+                // outright (no neutral-colour fallback), matching what the player's own
+                // map/sensors know. Friendly structures are always drawn.
+                if (MultiplayerGuard.LimitedActive &&
+                    category != VisrCategory.BuildingFriendly &&
                     !FactionResolver.IsDetectedByLocalFaction(unit, _localHq))
                 {
-                    category = VisrCategory.BuildingNeutral;
+                    category = VisrCategory.None;
+                    return false;
                 }
 
                 return true;
