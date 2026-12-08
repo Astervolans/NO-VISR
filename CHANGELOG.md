@@ -11,7 +11,7 @@
   - [FactionResolver.IsDetectedByLocalFaction](src/NOVISR/Targets/FactionResolver.cs) 直接调用游戏自身的 `FactionHQ.IsTargetBeingTracked(unit)`：目标不在 `FactionHQ.trackingDatabase`、或航迹最后更新超出游戏 4 秒新鲜度窗口（STALE）时一律不渲染。过滤仅作用于敌方**机动单位**（飞机/导弹/舰船/地面车辆），我方、中立、建筑与静态地物不受影响。
   - [MultiplayerGuard](src/NOVISR/Core/MultiplayerGuard.cs)：`GameManager.gameState == GameState.Multiplayer` 且 `NetworkManagerNuclearOption.i.NetworkMode != Host` 时，客机强制 `Limited`，配置项不可修改，退出房间自动恢复进房前的 `Mode`。客机无法验证房主插件，因此“房主也使用 Boost”不可证明，只能采用安全默认值。
 - **诊断工具上锁（`99. Debug / UnlockCode`）**：
-  - [DebugGate](src/NOVISR/Core/DebugGate.cs)：`MaskDebug` / `MaskAll` / `ForceUnits` 与 `F8` 单位导出必须先在 `UnlockCode` 中输入开发者解锁码；未解锁时 [ConfigMenuPatch](src/NOVISR/UI/ConfigMenuPatch.cs) 只显示 `UnlockCode` 一项，其余选项隐藏且快捷键被忽略。
+  - [DebugGate](src/NOVISR/Core/DebugGate.cs)：`MaskDebug` / `MaskAll` / `ForceUnits` 与 `F8` 单位导出必须先在 `UnlockCode` 中输入开发者解锁码；未解锁时 [ConfigMenuPatch](src/NOVISR/UI/ConfigMenuPatch.cs) 只显示 `UnlockCode` 一项，其余选项隐藏且快捷键被忽略。解锁仅对本次会话有效，解锁后解锁码会从配置文件中清除。
   - 无论是否解锁，多人模式下诊断工具一律强制关闭，配置文件中残留的 `true` 也会被压回 `false`。
 
 ### Fixed
