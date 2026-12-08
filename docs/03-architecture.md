@@ -31,8 +31,9 @@ src/NOVISR/
 │   ├── VisrTuning.cs         最简版固定调参（道具尺寸/天空深度/羽化/噪点帧率）
 │   ├── VisrState.cs          VISR 开关（独立于夜视）
 │   ├── VisrCategory.cs       mask 通道枚举 + 判定扩展
-│   ├── MultiplayerGuard.cs   多人检测 / 客机强制 Limited / 退出恢复配置
-│   ├── DebugGate.cs          诊断工具解锁码 + 多人强制关闭
+│   ├── MultiplayerGuard.cs   多人检测 / 全员强制 Limited / 退出恢复配置
+│   ├── Diag.cs               编译期开关：发行版无诊断代码
+│   ├── DebugGate.cs          诊断工具解锁码 + 多人强制关闭（仅开发版）
 │   ├── Log.cs                日志门面
 │   └── ColorUtil.cs          sRGB -> linear
 ├── Targets/

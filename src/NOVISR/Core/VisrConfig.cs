@@ -124,16 +124,18 @@ namespace NOVISR.Core
         internal readonly ConfigEntry<float> MinDetailPixels;
         internal readonly ConfigEntry<float> UnitMaxDistance;
         internal readonly ConfigEntry<float> UnitMinDetailPixels;
+        internal readonly ConfigEntry<bool> ExperimentalConeCulling;
 
         // ------------------------------------------------------------------
-        // 99. Debug
+        // 99. Debug - development builds only (see Diag)
         // ------------------------------------------------------------------
+#if NOVISR_DEV
         internal readonly ConfigEntry<string> DebugUnlockCode;
         internal readonly ConfigEntry<bool> MaskDebug;
         internal readonly ConfigEntry<bool> MaskAll;
         internal readonly ConfigEntry<bool> ForceUnits;
-        internal readonly ConfigEntry<bool> ExperimentalConeCulling;
         internal readonly ConfigEntry<KeyboardShortcut> ExportUnitsKey;
+#endif
 
         internal VisrConfig(ConfigFile file)
         {
@@ -146,8 +148,8 @@ namespace NOVISR.Core
                 Desc("Show the small VISR indicator in the top-left corner while VISR is active.", 70));
             ColorMode = file.Bind("1. General", "ColorMode", VisrColorMode.FullColor,
                 Desc("Monochrome = unified outline/fill (uses 3. Monochrome). FullColor = faction colours (uses 4. Full Color - *).", 60));
-            Mode = file.Bind("1. General", "Mode", VisrMode.Boost,
-                Desc("Boost = render every target the scene contains (single-player default). Limited = only render enemy targets your faction's datalink currently tracks; undetected and stale contacts stay hidden. Multiplayer guests are always forced to Limited.", 85));
+            Mode = file.Bind("1. General", "Mode", VisrMode.Limited,
+                Desc("Limited = only enemy targets your faction's datalink currently tracks are revealed (default, always forced in multiplayer). Boost = render every target the scene contains; single-player only.", 85));
 
             // -- 2. Shared Style -------------------------------------------
             OutlineWidth = file.Bind("2. Shared Style", "Width", 0.89f,
@@ -243,20 +245,22 @@ namespace NOVISR.Core
             UnitMinDetailPixels = file.Bind("6. Performance", "UnitMinDetailPixels", 0f,
                 Desc("Minimum projected radius (pixels) for mobile units and buildings (may cause medium-range units to pop when zooming; keep 0 for stability). 0 = disable pixel culling.", 70,
                     new AcceptableValueRange<float>(0f, 6f)));
+            ExperimentalConeCulling = file.Bind("6. Performance", "ExperimentalConeCulling", false,
+                Desc("Experimental: cull geometry outside the CenterLimit cone on CPU. Disabled by default because close, large or animated objects can pop.", 60));
 
-            // -- 99. Debug -------------------------------------------------
+#if NOVISR_DEV
+            // -- 99. Debug (development builds only) ------------------------
             DebugUnlockCode = file.Bind("99. Debug", "UnlockCode", "",
-                Desc("Developer unlock code. The diagnostic tools below only appear and only work after this code is entered. Debug tools are always disabled in multiplayer.", 200));
+                Desc("Developer unlock code. The diagnostic tools below only appear and only work after this code is entered.", 200));
             MaskDebug = file.Bind("99. Debug", "MaskDebug", false,
                 Desc("Overlay a colour-coded view of the VISR mask on the scene. Requires VISR to be active.", 100));
             MaskAll = file.Bind("99. Debug", "MaskAll", false,
                 Desc("Diagnostic: ignore frustum, LOD, distance and cone culling.", 90));
             ForceUnits = file.Bind("99. Debug", "ForceUnits", false,
                 Desc("Diagnostic: redraw every unit-owned batch into the mask with ZTest Always.", 80));
-            ExperimentalConeCulling = file.Bind("99. Debug", "ExperimentalConeCulling", false,
-                Desc("Experimental: cull geometry outside the CenterLimit cone on CPU. Disabled by default because close, large or animated objects can pop.", 75));
             ExportUnitsKey = file.Bind("99. Debug", "ExportUnitsKey", new KeyboardShortcut(KeyCode.F8),
                 Desc("Write a complete unit dump (nearest first) to the plugin folder.", 70));
+#endif
         }
     }
 }

@@ -1,6 +1,4 @@
 using System;
-using Mirage;
-using NuclearOption.Networking;
 using UnityEngine;
 
 namespace NOVISR.Core
@@ -8,41 +6,35 @@ namespace NOVISR.Core
     /// <summary>
     /// Multiplayer fairness guard.
     ///
-    /// VISR is a client-side overlay that can classify every unit in the scene. That
-    /// is fine in single player but it is a wallhack in multiplayer, so the guard
-    /// answers three questions every frame:
+    /// VISR is a client-side overlay that can classify every unit in the scene. That is
+    /// fine in single player but it is unfair in multiplayer, so the guard answers one
+    /// question every frame: is the local player inside a multiplayer mission
+    /// (<see cref="GameState.Multiplayer"/>)? If so, VISR is pinned to
+    /// <see cref="VisrMode.Limited"/> for everyone — host, guest and dedicated server
+    /// alike. There is no host exemption: the moment a session is networked, no player
+    /// may render targets their own faction has not detected.
     ///
-    ///   1. Is the local player in a multiplayer mission? (<see cref="GameState.Multiplayer"/>)
-    ///   2. Is the local player the host of that session? (<see cref="NetworkManagerMode.Host"/>)
-    ///   3. If not, the player is a guest and is pinned to <see cref="VisrMode.Limited"/>.
-    ///
-    /// The host keeps whatever mode is configured because the host owns the session
-    /// and can install whatever they like. A guest, however, has no way to verify the
-    /// host's plugin list, so "the host also runs NO-VISR with Boost" can never be
-    /// proven from the client. The safe default therefore wins: every guest is forced
-    /// to Limited and the configured mode is restored as soon as the player leaves the
-    /// session.
+    /// The configured mode is not written to: it is snapshotted when the session starts
+    /// and restored when the player leaves, so a multiplayer session never changes the
+    /// single-player configuration.
     /// </summary>
     internal static class MultiplayerGuard
     {
         private static VisrConfig _config;
         private static int _lastFrame = -1;
 
-        private static VisrMode _savedGuestMode;
-        private static bool _hasSavedGuestMode;
+        private static VisrMode _savedMode;
+        private static bool _hasSavedMode;
         private static bool _loggedForce;
 
         /// <summary>True while the local player is inside a multiplayer mission.</summary>
         internal static bool InMultiplayer { get; private set; }
 
-        /// <summary>True when the local player hosts the multiplayer session.</summary>
-        internal static bool IsHost { get; private set; }
-
-        /// <summary>True when the guard has pinned this client to <see cref="VisrMode.Limited"/>.</summary>
+        /// <summary>True when the guard has pinned VISR to <see cref="VisrMode.Limited"/>.</summary>
         internal static bool ForcedLimited { get; private set; }
 
         /// <summary>Mode the renderer and target registry must use right now.</summary>
-        internal static VisrMode EffectiveMode { get; private set; } = VisrMode.Boost;
+        internal static VisrMode EffectiveMode { get; private set; } = VisrMode.Limited;
 
         /// <summary>Convenience flag for the target registry.</summary>
         internal static bool LimitedActive => EffectiveMode == VisrMode.Limited;
@@ -58,17 +50,16 @@ namespace NOVISR.Core
         {
             _config = null;
             _lastFrame = -1;
-            _hasSavedGuestMode = false;
+            _hasSavedMode = false;
             _loggedForce = false;
             InMultiplayer = false;
-            IsHost = false;
             ForcedLimited = false;
-            EffectiveMode = VisrMode.Boost;
+            EffectiveMode = VisrMode.Limited;
         }
 
         /// <summary>
         /// Refreshes the guard state. Safe to call from several places per frame; the
-        /// frame counter keeps the game-API probes (which touch Mirage) to one per frame.
+        /// frame counter keeps the game-API probe to one call per frame.
         /// </summary>
         internal static void EnsureUpdated()
         {
@@ -91,14 +82,13 @@ namespace NOVISR.Core
             try
             {
                 InMultiplayer = ReadInMultiplayer();
-                IsHost = InMultiplayer && ReadIsHost();
 
-                if (InMultiplayer && !IsHost)
+                if (InMultiplayer)
                 {
-                    if (!_hasSavedGuestMode)
+                    if (!_hasSavedMode)
                     {
-                        _savedGuestMode = config.Mode.Value;
-                        _hasSavedGuestMode = true;
+                        _savedMode = config.Mode.Value;
+                        _hasSavedMode = true;
                     }
 
                     ForcedLimited = true;
@@ -107,25 +97,25 @@ namespace NOVISR.Core
                     if (!_loggedForce)
                     {
                         _loggedForce = true;
-                        Log.Always("Multiplayer guest detected: VISR pinned to Limited mode (configured mode " +
-                                   _savedGuestMode + " is restored when the session ends).");
+                        Log.Always("Multiplayer session detected: VISR pinned to Limited mode (configured mode " +
+                                   _savedMode + " is restored when the session ends).");
                     }
 
                     return;
                 }
 
-                if (_hasSavedGuestMode)
+                if (_hasSavedMode)
                 {
-                    _hasSavedGuestMode = false;
+                    _hasSavedMode = false;
                     ForcedLimited = false;
                     _loggedForce = false;
 
                     // Requirement: leaving the session restores the configuration the
                     // player had before the guard took over.
-                    if (config.Mode.Value != _savedGuestMode)
-                        config.Mode.Value = _savedGuestMode;
+                    if (config.Mode.Value != _savedMode)
+                        config.Mode.Value = _savedMode;
 
-                    Log.Always("Multiplayer guard released: VISR mode restored to " + _savedGuestMode + ".");
+                    Log.Always("Multiplayer guard released: VISR mode restored to " + _savedMode + ".");
                 }
 
                 ForcedLimited = false;
@@ -147,24 +137,6 @@ namespace NOVISR.Core
             }
             catch
             {
-                return false;
-            }
-        }
-
-        private static bool ReadIsHost()
-        {
-            try
-            {
-                NetworkManagerNuclearOption manager = NetworkManagerNuclearOption.i;
-                if (manager == null)
-                    return false;
-
-                return manager.NetworkMode == NetworkManagerMode.Host;
-            }
-            catch
-            {
-                // Not networked (or the manager is tearing down): treat as guest only
-                // when the game actually reports a multiplayer mission.
                 return false;
             }
         }

@@ -44,9 +44,10 @@
 ## 预期的对平衡性影响
 
 - 使用本 Mod 的玩家会在**低能见度（如浓雾、云层等）场景**下获得额外的视觉态势感知能力，这是本 Mod 的核心功能；本 Mod 不修改任何雷达、传感器索敌、武器性能、伤害或视距逻辑，仅对客户端已有的场景几何体做视觉轮廓叠加。
-- **`Limited` 模式受数据链约束。** 敌方飞机、舰船、地面车辆与导弹只有在本方阵营 `FactionHQ.trackingDatabase` 中存在实时航迹时才会被绘制——判定直接调用游戏自身的 `FactionHQ.IsTargetBeingTracked`（4 秒新鲜度窗口）。未被探测或已 STALE 的目标完全不渲染，因此 VISR 不可能暴露超出本机传感器与数据链已知范围的目标。
-- **`Boost` 模式是经典的全场景叠加，仅属于单人功能。** 多人客机（非房主）会被强制锁定为 `Limited`：客户端无法验证房主安装了哪些插件，因此“房主也用 Boost”无法被证明，只能采用安全默认值。联机期间模式不可修改，退出房间后自动恢复原配置。
-- **诊断工具全部上锁。** MaskDebug、ForceUnits、MaskAll 与单位导出需要开发者解锁码；未解锁时这些选项在配置菜单中不显示，且无论是否解锁，多人模式下一律禁用。
+- **`Limited` 是默认模式，并受数据链约束。** 敌方飞机、舰船、地面车辆与导弹只有在本方阵营 `FactionHQ.trackingDatabase` 中存在实时航迹时才会被绘制——判定直接调用游戏自身的 `FactionHQ.IsTargetBeingTracked`（4 秒新鲜度窗口）。未被探测或已 STALE 的目标完全不渲染，因此 VISR 不可能暴露超出本机传感器与数据链已知范围的目标。敌方建筑与机场结构在 `Limited` 下同样失去敌我识别：轮廓保留，但改走中立通道，除非数据链持有实时航迹。
+- **多人模式一律 `Limited`，房主与客机相同。** 只要进入联机会话，VISR 就固定为 `Limited`，模式项在联机期间锁定，退出房间后恢复进房前的配置。这是一条统一规则，不再依赖房主判定，任何人都没有豁免。
+- **`Boost` 模式是经典的全场景叠加，仅属于单人功能。** 开启时 HUD 显示 `VISR-Boost`，默认的 `Limited` 模式保持普通 `VISR` 标识。
+- **诊断工具不进入发行版。** MaskDebug、ForceUnits、MaskAll 与单位导出只在开发版（`tools/build.ps1 -Dev`）中编译；开发版里仍需解锁码，且多人模式下一律禁用。
 
 ---
 
@@ -94,7 +95,7 @@
 
 ---
 
-## 默认配置一览（`0.2.43`）
+## 默认配置一览（`0.2.44`）
 
 | 分组 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -102,7 +103,7 @@
 | | `StartEnabled` | `false` | 进入任务时自动启用 VISR |
 | | `ShowHud` | `true` | 左上角状态指示 |
 | | `ColorMode` | `FullColor` | `FullColor`（全彩阵营分色） / `Monochrome`（单色统一轮廓） |
-| | `Mode` | `Boost` | `Boost`（全场景，单人）/ `Limited`（数据链约束；多人客机强制） |
+| | `Mode` | `Limited` | `Limited`（数据链约束，默认）/ `Boost`（全场景，仅单人；多人一律强制 `Limited`） |
 | `2. Shared Style` | `Width` | `0.89` | 轮廓线宽（像素，`0.5–6.0`） |
 | | `Intensity` | `0.42` | 轮廓亮度乘数（`0–5.0`） |
 | `3. Monochrome` | `OutlineColor` / `ObjectColor` / `SkyColor` | `#4CE6FF` / `#0F4773` / `#0D2985` | 单色模式下的轮廓、物体填充与天空填充颜色 |
@@ -117,9 +118,8 @@
 | | `PropMaxDistance` / `BuildingMaxDistance` | `30000` / `30000` | 静态杂物 / 建筑与景物最大距离（米，`0 = 不限制`） |
 | | `MinDetailPixels` | `1.2` | 静态杂物 / 景物最小投影像素半径（`0 = 关闭`） |
 | | `UnitMaxDistance` / `UnitMinDetailPixels` | `0` / `0` | 活动单位最大距离与最小投影像素半径（默认关闭以保证目标稳定可见） |
-| `99. Debug` | `UnlockCode` | *(空)* | 开发者解锁码；未输入时 `99. Debug` 下的选项不显示且不生效，多人模式下永不生效 |
-| | `MaskDebug` / `MaskAll` / `ForceUnits` / `ExperimentalConeCulling` | `false` | 调试视图、强制重绘与实验性圆锥裁剪（需 `UnlockCode`） |
-| | `ExportUnitsKey` | `F8` | 导出当前场景注册单位清单（需 `UnlockCode`） |
+| | `ExperimentalConeCulling` | `false` | 实验性 CPU 圆锥裁剪（近距离大物体可能闪烁） |
+| `99. Debug` | `UnlockCode` / `MaskDebug` / `MaskAll` / `ForceUnits` / `ExportUnitsKey` | — | **仅开发版**（`tools/build.ps1 -Dev`）；发行版 DLL 中不存在这些配置。开发版中仍需解锁码，且多人模式下永不生效 |
 
 ---
 

@@ -2,6 +2,7 @@ using System;
 using System.Text;
 using UnityEngine;
 
+#if NOVISR_DEV
 namespace NOVISR.Rendering
 {
     /// <summary>
@@ -114,3 +115,5 @@ namespace NOVISR.Rendering
         }
     }
 }
+
+#endif

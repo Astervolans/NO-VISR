@@ -14,10 +14,13 @@ namespace NOVISR.UI
     internal sealed class VisrController : MonoBehaviour
     {
         private GUIStyle _style;
+#if NOVISR_DEV
         private GUIStyle _debugTitleStyle;
         private GUIStyle _legendStyle;
+#endif
         private bool _startApplied;
 
+#if NOVISR_DEV
         // Display-space approximations of the linear colours in
         // Composite.shader's DebugColorOf(). Keep the order in sync with
         // VisrCategory (None/sky, no-mask, Terrain, Static, Building F/E/N,
@@ -59,6 +62,7 @@ namespace NOVISR.UI
             new Color(0.95f, 0.95f, 0.85f, 1f),
             new Color(0.00f, 0.32f, 0.90f, 1f),
         };
+#endif
 
         private void Start()
         {
@@ -72,11 +76,11 @@ namespace NOVISR.UI
             if (config == null || state == null)
                 return;
 
-            // Fairness guard first: it decides whether this client is allowed to use
-            // Boost at all, then the debug gate forces every diagnostic toggle off when
-            // the tools are locked or the player is in a multiplayer session.
+            // Fairness guard: multiplayer sessions are pinned to Limited for everyone.
             MultiplayerGuard.EnsureUpdated();
+#if NOVISR_DEV
             DebugGate.EnsureUpdated(config);
+#endif
 
             bool inMission = IsInMission();
 
@@ -96,8 +100,10 @@ namespace NOVISR.UI
                 return;
             }
 
+#if NOVISR_DEV
             if (DebugGate.Allowed && config.ExportUnitsKey.Value.IsDown() && IsInputAvailable())
                 VisrUnitDump.Export();
+#endif
         }
 
         private static bool IsInMission()
@@ -140,9 +146,14 @@ namespace NOVISR.UI
                 return;
 
             bool showHud = config.ShowHud.Value;
-            bool maskDebug = config.MaskDebug.Value;
+#if NOVISR_DEV
+            bool maskDebug = Diag.MaskDebug;
             if (!showHud && !maskDebug)
                 return;
+#else
+            if (!showHud)
+                return;
+#endif
 
             EnsureStyles();
 
@@ -153,6 +164,7 @@ namespace NOVISR.UI
                 y += 26f;
             }
 
+#if NOVISR_DEV
             if (maskDebug)
             {
                 GUI.Label(new Rect(16f, y, 320f, 22f),
@@ -178,19 +190,17 @@ namespace NOVISR.UI
 
                 DrawMaskLegend(new Rect(16f, y, 190f, DebugLabels.Length * 16f + 12f));
             }
+#endif
         }
 
         private static string HudLabel()
         {
-            if (MultiplayerGuard.ForcedLimited)
-                return "VISR  LIMITED  [MP]";
-
-            if (MultiplayerGuard.LimitedActive)
-                return "VISR  LIMITED";
-
-            return "VISR";
+            // Limited is the product default, so it keeps the plain VISR badge; Boost is
+            // the single-player extra that has to be called out.
+            return MultiplayerGuard.LimitedActive ? "VISR" : "VISR-Boost";
         }
 
+#if NOVISR_DEV
         private void DrawMaskLegend(Rect panel)
         {
             Color previous = GUI.color;
@@ -212,6 +222,7 @@ namespace NOVISR.UI
 
             GUI.color = previous;
         }
+#endif
 
         private void EnsureStyles()
         {
@@ -228,6 +239,7 @@ namespace NOVISR.UI
                 };
             }
 
+#if NOVISR_DEV
             if (_debugTitleStyle == null)
             {
                 _debugTitleStyle = new GUIStyle(_style)
@@ -251,6 +263,7 @@ namespace NOVISR.UI
                     },
                 };
             }
+#endif
         }
     }
 }

@@ -92,6 +92,7 @@ namespace NOVISR.Targets
             return renderer != null && (_staticRegistered.Contains(renderer) || _unitRegistered.Contains(renderer));
         }
 
+#if NOVISR_DEV
         /// <summary>
         /// Debug-only: report renderers Unity currently draws that never made it
         /// into the VISR target registry. Such renderers cannot be covered by the
@@ -800,6 +801,7 @@ namespace NOVISR.Targets
 
             return count;
         }
+#endif
 
         internal Vector2 MapSize { get; private set; }
         internal string MapName { get; private set; } = "<none>";        internal Vector3 ScanOrigin { get; private set; }
@@ -1657,9 +1659,19 @@ namespace NOVISR.Targets
             for (int i = 0; i < _airbaseStructures.Count; i++)
             {
                 AirbaseStructure structure = _airbaseStructures[i];
-                if (structure.Entry != null && structure.Airbase != null)
-                    structure.Entry.Category = FactionResolver.ResolveAirbase(structure.Airbase, _localFaction,
-                        VisrCategory.BuildingFriendly, VisrCategory.BuildingEnemy, VisrCategory.BuildingNeutral);
+                if (structure.Entry == null || structure.Airbase == null)
+                    continue;
+
+                VisrCategory category = FactionResolver.ResolveAirbase(structure.Airbase, _localFaction,
+                    VisrCategory.BuildingFriendly, VisrCategory.BuildingEnemy, VisrCategory.BuildingNeutral);
+
+                // Airbase structures carry no per-unit datalink track, so in Limited mode
+                // enemy-owned structures are shown as neutral: the geometry is still
+                // outlined, but the overlay never identifies them as hostile.
+                if (category == VisrCategory.BuildingEnemy && MultiplayerGuard.LimitedActive)
+                    category = VisrCategory.BuildingNeutral;
+
+                structure.Entry.Category = category;
             }
 
             List<Unit> allUnits;
@@ -1826,6 +1838,17 @@ namespace NOVISR.Targets
             {
                 category = FactionResolver.Resolve(unit, _localFaction, _airbases,
                     VisrCategory.BuildingFriendly, VisrCategory.BuildingEnemy, VisrCategory.BuildingNeutral);
+
+                // Limited mode never tags a structure as hostile unless the local
+                // datalink has a live contact for it; the silhouette itself stays so
+                // the overlay keeps working as synthetic vision.
+                if (category == VisrCategory.BuildingEnemy &&
+                    MultiplayerGuard.LimitedActive &&
+                    !FactionResolver.IsDetectedByLocalFaction(unit, _localHq))
+                {
+                    category = VisrCategory.BuildingNeutral;
+                }
+
                 return true;
             }
 

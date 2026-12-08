@@ -1,5 +1,7 @@
 using System;
 
+#if NOVISR_DEV
+
 namespace NOVISR.Core
 {
     /// <summary>
@@ -95,3 +97,4 @@ namespace NOVISR.Core
         }
     }
 }
+#endif

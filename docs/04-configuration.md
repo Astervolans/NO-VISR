@@ -17,19 +17,20 @@
 | `StartEnabled` | `false` | 进入单人/多人任务时自动开启 |
 | `ToggleKey` | `V` | VISR 独立开关；径向菜单也可切换 |
 | `ShowHud` | `true` | 左上角 `VISR` 指示 |
-| `Mode` | `Boost` | `Boost` = 渲染场景内全部目标（单人默认）；`Limited` = 只渲染本方数据链当前仍持有实时航迹的敌方目标。多人客机强制 `Limited`，详见下节 |
+| `Mode` | `Limited` | `Limited` = 只渲染本方数据链当前仍持有实时航迹的敌方目标（默认）；`Boost` = 渲染场景内全部目标（仅单人）。多人一律强制 `Limited`，详见下节 |
 
 ## 1.1 多人公平性（Limited / Boost）
 
-多人任务中，非房主的客户端会被强制切换为 `Limited`，且此时配置菜单中的 `Mode` 置灰不可改；退出房间后自动恢复进房前的配置。
+多人任务中，**所有玩家（含房主）**都会被强制切换为 `Limited`，配置菜单中的 `Mode` 置灰不可改；退出房间后自动恢复进房前的配置。
 
-- 判定条件：`GameManager.gameState == GameState.Multiplayer` 且 `NetworkManagerNuclearOption.i.NetworkMode != NetworkMode.Host`。
+- 判定条件只有一条：`GameManager.gameState == GameState.Multiplayer`。不再区分房主 / 客机，任何人都不享有豁免。
 - `Limited` 的敌方目标过滤直接调用游戏自身的 `FactionHQ.IsTargetBeingTracked(unit)`：
   - 目标不在本方 `FactionHQ.trackingDatabase`（从未被探测到）→ 不渲染；
   - 航迹最后更新超过游戏自身的 4 秒新鲜度窗口（STALE）→ 不渲染；
-  - 我方与中立目标、建筑与静态地物不受影响。
-- 客机无法验证房主安装了哪些插件，因此“房主也使用 Boost”不可证明，只能采用安全默认值：一律 `Limited`。房主自身保留其配置模式。
-- `99. Debug` 下的全部诊断工具在多人模式下强制关闭。
+  - 我方与中立目标不受影响。
+- 敌方**建筑 / 机场结构**同样受 `Limited` 约束：轮廓保留（它本来就是玩家肉眼可见的几何体），但敌我识别改用中立颜色，除非本方数据链对该建筑持有实时航迹。
+- HUD：`Limited` 显示 `VISR`，`Boost` 显示 `VISR-Boost`。
+- `99. Debug` 下的全部诊断工具在多人模式下强制关闭，且发行版根本不包含这些代码。
 
 ## 2. Outline（统一轮廓）
 
@@ -85,9 +86,11 @@
 - 整个叠加层（物体/天空填充、轮廓、海岸线、噪点）都会随角度淡出。
 - 角度为 `180` 时等价于关闭限制；镜头位移或非常规投影下是近似值。
 
-## 99. Debug
+## 99. Debug（仅开发版）
 
-诊断工具需要先在 `UnlockCode` 中填入开发者解锁码（见 `DebugGate`）。未解锁时，本分组在配置菜单中只显示 `UnlockCode` 一项，其余选项不显示、不生效；快捷键同样被忽略。多人模式下无论是否解锁，这些工具都不会生效。
+本分组**只存在于开发测试版**：`tools/build.ps1 -Dev`（等价于 `dotnet build -c Debug`，定义 `NOVISR_DEV`）。发行版 `dist/NOVISR.dll` 不包含这些配置、诊断覆盖层、ForceUnits 重绘与单位导出代码。
+
+开发版中，诊断工具需要先在 `UnlockCode` 中填入开发者解锁码（见 `DebugGate`）。未解锁时，本分组在配置菜单中只显示 `UnlockCode` 一项，其余选项不显示、不生效；快捷键同样被忽略。多人模式下无论是否解锁，这些工具都不会生效。
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |

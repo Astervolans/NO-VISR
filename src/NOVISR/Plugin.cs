@@ -86,7 +86,9 @@ namespace NOVISR
             HslColorDrawer.Cleanup();
 
             MultiplayerGuard.Unbind();
+#if NOVISR_DEV
             DebugGate.Lock();
+#endif
 
             try
             {

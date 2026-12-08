@@ -122,6 +122,7 @@ AssetStudio/
 
 # ---- Local build/deploy outputs (new project) ----
 dist-local/
+dist-dev/
 out/
 *.zip
 

@@ -44,9 +44,10 @@
 ## Expected Gameplay Balance Impact
 
 - Players using this mod gain extra situational awareness in **low-visibility conditions (heavy fog, cloud layers, etc.)**, which is the intended feature. No radar, sensor locking, weapon performance, damage or detection-range logic is altered; VISR only draws an outline/fill overlay over geometry the client already has.
-- **`Limited` mode is datalink-gated.** Enemy aircraft, ships, ground vehicles and missiles are only drawn while the player's own faction `FactionHQ.trackingDatabase` holds a live contact for them — the same four-second freshness window the game itself uses for `FactionHQ.IsTargetBeingTracked`. Undetected and stale contacts are never rendered, so VISR cannot reveal more than the aircraft's own sensors and datalink already know.
-- **`Boost` mode is the classic full-scene overlay and is a single-player feature.** Multiplayer guests are always pinned to `Limited`: a client cannot verify which plugins the host runs, so "the host also uses Boost" can never be proven from the client and the safe default wins. The mode cannot be changed while connected, and the configured mode is restored when the session ends.
-- **Diagnostic tools are locked.** Mask debug, force-unit redraw, the mask-all bypass and the on-disk unit dump need the developer unlock code, are hidden in the configuration menu until it is entered, and are always disabled in multiplayer regardless of the code.
+- **`Limited` is the default mode and is datalink-gated.** Enemy aircraft, ships, ground vehicles and missiles are only drawn while the player's own faction `FactionHQ.trackingDatabase` holds a live contact for them — the same four-second freshness window the game itself uses for `FactionHQ.IsTargetBeingTracked`. Undetected and stale contacts are never rendered, so VISR cannot reveal more than the aircraft's own sensors and datalink already know. Enemy buildings and airbase structures lose their hostile identification in this mode: they keep their silhouette but are drawn with the neutral channel unless the datalink holds a live track.
+- **Multiplayer is always `Limited` — for host and guest alike.** Any networked session pins VISR to `Limited`, the mode entry is locked while connected, and the configured mode is restored when the session ends. This is a flat rule rather than a host check, so no player can claim an exemption.
+- **`Boost` mode is the classic full-scene overlay and is a single-player feature.** When it is active the HUD reads `VISR-Boost`; the default `Limited` mode keeps the plain `VISR` badge.
+- **Diagnostic tools are not part of the release build.** Mask debug, force-unit redraw, the mask-all bypass and the on-disk unit dump are compiled only into development builds (`tools/build.ps1 -Dev`), need a developer unlock code there, and stay disabled in multiplayer.
 
 ---
 
@@ -94,7 +95,7 @@
 
 ---
 
-## Default Settings (`0.2.43`)
+## Default Settings (`0.2.44`)
 
 | Section | Setting | Default | Description |
 | --- | --- | --- | --- |
@@ -102,7 +103,7 @@
 | | `StartEnabled` | `false` | Automatically activate VISR on mission start |
 | | `ShowHud` | `true` | Top-left VISR active indicator |
 | | `ColorMode` | `FullColor` | `FullColor` (faction colours) / `Monochrome` (unified outline) |
-| | `Mode` | `Boost` | `Boost` (full scene, single-player) / `Limited` (datalink-gated; forced for multiplayer guests) |
+| | `Mode` | `Limited` | `Limited` (datalink-gated, default) / `Boost` (full scene, single-player only; multiplayer always forces `Limited`) |
 | `2. Shared Style` | `Width` | `0.89` | Outline thickness in screen pixels (`0.5–6.0`) |
 | | `Intensity` | `0.42` | Outline brightness multiplier (`0–5.0`) |
 | `3. Monochrome` | `OutlineColor` / `ObjectColor` / `SkyColor` | `#4CE6FF` / `#0F4773` / `#0D2985` | Outline, solid object fill, and sky fill colours |
@@ -117,9 +118,8 @@
 | | `PropMaxDistance` / `BuildingMaxDistance` | `30000` / `30000` | Max draw distance (metres, `0 = unlimited`) for props / buildings |
 | | `MinDetailPixels` | `1.2` | Minimum projected radius (px, `0 = disabled`) for static clutter |
 | | `UnitMaxDistance` / `UnitMinDetailPixels` | `0` / `0` | Active unit distance & pixel thresholds (`0 = disabled` for pop-free tracking) |
-| `99. Debug` | `UnlockCode` | *(empty)* | Developer unlock code. `99. Debug` entries stay hidden and disabled until it is entered; the tools never work in multiplayer |
-| | `MaskDebug` / `MaskAll` / `ForceUnits` / `ExperimentalConeCulling` | `false` | Diagnostic overlays & experimental CPU cone culling (require `UnlockCode`) |
-| | `ExportUnitsKey` | `F8` | Dump registered scene units to the plugin directory (requires `UnlockCode`) |
+| | `ExperimentalConeCulling` | `false` | Experimental CPU cone culling (can pop on close objects) |
+| `99. Debug` | `UnlockCode` / `MaskDebug` / `MaskAll` / `ForceUnits` / `ExportUnitsKey` | — | **Development builds only** (`tools/build.ps1 -Dev`). Not present in the release DLL; in dev builds they require the unlock code and never work in multiplayer |
 
 ---
 

@@ -65,6 +65,22 @@ dist/
 
 `tools/build.ps1` 会打印 DLL 与 bundle 的 SHA256，便于记录发布。
 
+### 发布版 vs 开发版
+
+诊断工具（`99. Debug`、MaskDebug 覆盖、ForceUnits 重绘、单位导出）只在 **开发版** 中编译。`tools/build.ps1` 默认构建 Release，产物不含任何调试代码；需要开发测试版时：
+
+```powershell
+.\tools\build.ps1 -Dev
+# 等价于：dotnet build src\NOVISR\NOVISR.csproj -c Debug -p:GameDir="..."
+```
+
+开发版产物输出到 `dist-dev/`（已加入 `.gitignore`），不会覆盖发布用的 `dist/`；未找到 `unity/Build/novisr.shaders` 时会自动复用 `dist/novisr.shaders`。
+
+| 构建 | 宏 | 输出 | 包含 `99. Debug` |
+| --- | --- | --- | --- |
+| Release（默认） | — | `dist/` | 否 |
+| Debug / `-Dev` | `NOVISR_DEV` | `dist-dev/` | 是（仍需解锁码） |
+
 ## 4. 一键构建
 
 ```powershell

@@ -3,6 +3,19 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 0.2.44 — 2026-12-08
+
+### Changed
+- **多人模式改为“全员 Limited”**：[MultiplayerGuard](src/NOVISR/Core/MultiplayerGuard.cs) 不再区分房主 / 客机，只要 `GameManager.gameState == GameState.Multiplayer` 就把 VISR 固定为 `Limited`；模式项在联机期间锁定，退出房间后恢复进房前的配置。相关地，`NetworkManagerNuclearOption` / `NetworkMode` 依赖已移除，多人判定只依赖游戏状态。
+- **`Mode` 默认值改为 `Limited`**：`Boost` 变为需要手动开启的单人选项；HUD 在 `Limited` 下显示 `VISR`，在 `Boost` 下显示 `VISR-Boost`。
+- **敌方建筑与机场结构纳入 `Limited`**：[TargetRegistry](src/NOVISR/Targets/TargetRegistry.cs) 在 `Limited` 下把未持有实时航迹的敌方 `Building` 与 `AirbaseStructure` 改判为中立通道——轮廓保留（本来就是肉眼可见的几何体），但不再提供敌我识别。
+
+### Removed
+- **发行版不再包含任何调试代码**：新增编译期开关 `NOVISR_DEV`（[Diag](src/NOVISR/Core/Diag.cs)）。Release 构建中 `99. Debug` 配置项、`DebugGate`、`VisrUnitDump`、`MaskReadback`、mask 调试覆盖层、`MaskAll` 绕过、`ForceUnits` 探针重绘与调试统计日志全部不参与编译。
+  - 开发测试版：`tools/build.ps1 -Dev`（等价 `dotnet build -c Debug`），产物输出到 `dist-dev/`，保留全部诊断工具（仍需解锁码，且多人禁用）。
+  - 经二进制检查，Release DLL 中已不存在 `MaskDebug`/`MaskAll`/`ForceUnits`/`UnlockCode`/`Latios114`/`VisrUnitDump` 等符号与字符串。
+- `ExperimentalConeCulling` 从 `99. Debug` 迁移到 `6. Performance`，并保留在发行版中（属于性能选项而非作弊工具）。
+
 ## 0.2.43 — 2026-12-08
 
 ### Added
