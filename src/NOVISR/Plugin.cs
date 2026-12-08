@@ -52,7 +52,7 @@ namespace NOVISR
 
             gameObject.AddComponent<VisrController>();
 
-            Log.Always(VisrInfo.Name + " " + VisrInfo.Version + " loaded.");
+            Log.Always(VisrInfo.Name + " " + VisrInfo.DisplayVersion + " loaded.");
             Log.Always("Game dir: " + Paths.GameRootPath);
             Log.Always("Shader bundle: " + ShaderBundle.PluginDirectory());
         }

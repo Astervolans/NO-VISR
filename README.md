@@ -95,7 +95,7 @@
 
 ---
 
-## Default Settings (`0.2.45`)
+## Default Settings (`1.0.2(45)`)
 
 | Section | Setting | Default | Description |
 | --- | --- | --- | --- |

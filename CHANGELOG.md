@@ -3,7 +3,15 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
-## 0.2.45 — 2026-12-08
+## 1.0.2(45) — 2026-12-08
+
+### 版本方案 / Versioning
+- 版本号改为 **`语义版本(构建号)`**：`1.0.2(45)` = 语义版本 `1.0.2` + 累计构建号 `45`（承接原 `0.2.45` 的序号）。此后每次发布递增语义版本，括号内构建号只增不减。
+- BepInEx 元数据仍使用纯数字 `1.0.2`：`BepInPlugin` 会把版本字符串解析为 `System.Version`，带括号会导致插件被判定为“invalid version”而拒绝加载；`FileVersion` 为 `1.0.2.45`，`InformationalVersion` 与日志、文档统一显示 `1.0.2(45)`。
+- 本 PR 内的 `0.2.43` / `0.2.44` 两条记录是旧方案下的内部构建，未单独发布。
+
+### Fixed
+- **`K` 键可能永久失效**：[VisrKeybind](src/NOVISR/Core/VisrKeybind.cs) 现在只在真正创建 / 找到 Rewired 绑定时才写入 `NOVISR_RewiredDefaultSeeded_v2` 标记（此前在创建之前就写入，一旦 seeding 失败就再也不会重试）；若本会话没能建立绑定，则启用 `KeyCode.K` 兜底，而不是让 `GetButtonDown("VISR")` 恒为 `false`。玩家主动解绑时（标记已存在）仍会被尊重，不会被强行重新绑定。
 
 ### Changed
 - **开发版移除 debug 解锁码与多人禁用限制**：删除 `DebugGate` 与 `99. Debug / UnlockCode`；`MaskDebug` / `MaskAll` / `ForceUnits` / `ExportUnitsKey` 在开发版中直接可用，不再需要输入密码，也不再因处于多人会话而被强制关闭。发行版仍然完全不包含这些代码（`NOVISR_DEV` 不定义），因此面向玩家的公平性约束不变。

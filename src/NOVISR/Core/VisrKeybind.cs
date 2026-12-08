@@ -69,6 +69,7 @@ namespace NOVISR.Core
         private static int _nightVisActionId = -1;
         private static bool _savedDefaultChecked;
         private static bool _warnedFallback;
+        private static bool _usingKeyCodeFallback;
 
         internal static bool IsRegistered => _visrActionId >= 0 || (ReInput.isReady && ReInput.mapping.GetAction(ActionName) != null);
 
@@ -268,17 +269,16 @@ namespace NOVISR.Core
             if (_visrActionId < 0)
                 return;
 
-            if (PlayerPrefs.GetInt(SeededPrefKey, 0) != 0)
-                return;
-
-            PlayerPrefs.SetInt(SeededPrefKey, 1);
-            PlayerPrefs.Save();
+            bool seededBefore = PlayerPrefs.GetInt(SeededPrefKey, 0) != 0;
 
             ActionElementMap existingMap = player.controllers.maps.GetFirstElementMapWithAction(
                 ControllerType.Keyboard, ActionName, skipDisabledMaps: false);
             if (existingMap != null)
             {
-                if (existingMap.keyCode == KeyCode.V &&
+                // The action already has a keyboard binding: migrate the old automatic 'V'
+                // default once, then leave the player's controls alone for good.
+                if (!seededBefore &&
+                    existingMap.keyCode == KeyCode.V &&
                     existingMap.modifierKeyFlags == ModifierKeyFlags.None &&
                     existingMap.controllerMap != null &&
                     existingMap.controllerMap.ReplaceElementMap(
@@ -287,8 +287,15 @@ namespace NOVISR.Core
                     ReInput.userDataStore?.SavePlayerData(player.id);
                     Log.Always("VISR migrated default 'V' keybind to 'K' in Nuclear Option Controls.");
                 }
+
+                MarkSeeded();
                 return;
             }
+
+            // No binding at all. If an earlier run already seeded one, the player removed
+            // it on purpose: respect that instead of binding behind their back.
+            if (seededBefore)
+                return;
 
             ControllerMap targetMap =
                 player.controllers.maps.GetFirstElementMapWithAction(ControllerType.Keyboard, NightVisActionName, skipDisabledMaps: false)?.controllerMap;
@@ -305,9 +312,24 @@ namespace NOVISR.Core
             if (targetMap != null &&
                 targetMap.CreateElementMap(_visrActionId, Pole.Positive, KeyCode.K, ModifierKeyFlags.None, out _))
             {
+                MarkSeeded();
                 ReInput.userDataStore?.SavePlayerData(player.id);
                 Log.Always("VISR seeded default 'K' keybind into Nuclear Option Controls.");
+                return;
             }
+
+            // Seeding failed (for example no keyboard map existed yet). KeyCode.K stays
+            // usable for this session, and seeding is retried on the next launch because
+            // the "already seeded" marker is only written after success.
+            _usingKeyCodeFallback = true;
+            PlayerPrefs.DeleteKey(SeededPrefKey);
+            Log.Warn("VISR could not seed a Rewired keybind; using KeyCode.K for this session.");
+        }
+
+        private static void MarkSeeded()
+        {
+            PlayerPrefs.SetInt(SeededPrefKey, 1);
+            PlayerPrefs.Save();
         }
 
         internal static bool IsToggleDown()
@@ -322,7 +344,13 @@ namespace NOVISR.Core
                 try
                 {
                     Player player = GameManager.playerInput ?? ReInput.players.GetPlayer(0);
-                    return player != null && player.GetButtonDown(ActionName);
+                    if (player != null && player.GetButtonDown(ActionName))
+                        return true;
+
+                    // The action is registered but this session has no binding for it, so
+                    // the Rewired path can never fire. Honour the default K until the next
+                    // successful seeding instead of leaving the toggle dead.
+                    return _usingKeyCodeFallback && Input.GetKeyDown(KeyCode.K);
                 }
                 catch
                 {
