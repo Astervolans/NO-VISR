@@ -215,7 +215,7 @@ namespace NOVISR.Core
             NoiseStrength = file.Bind("5. Effects", "NoiseStrength", 1.0f,
                 Desc("Grain strength (0 = invisible, 1 = maximum).", 90,
                     new AcceptableValueRange<float>(0f, 1f)));
-            CenterLimitEnabled = file.Bind("5. Effects", "CenterLimitEnabled", false,
+            CenterLimitEnabled = file.Bind("5. Effects", "CenterLimitEnabled", true,
                 Desc("Limit VISR to a cone around the view centre.", 80));
             CenterLimitAngle = file.Bind("5. Effects", "CenterLimitAngle", 52.3f,
                 Desc("Full angular width of the overlay cone in degrees (90 = ±45°, 180 = full screen).", 70,

@@ -21,7 +21,7 @@
 - **双配色模式**：
   - **全彩模式（`FullColor`，默认）**：广义单位（建筑、空中、水面、地面单位）按 **我方 / 敌方 / 中立** 三大阵营分色，地形、静态地物、海岸线与天空可独立配置。
   - **单色模式（`Monochrome`）**：全场景使用统一轮廓颜色，搭配独立的物体与天空填充色调。
-- **视野中心圆锥限制 & F-35 透视座舱（可选）**：开启 `CenterLimitEnabled` 后，可将 VISR 限制在视野中心的圆锥区域内；在座舱视角下支持穿透本机所有不透明非玻璃结构（机身、座舱框、仪表台、机翼等），以可调透明度叠加显示外部地形与目标，同时保持座舱玻璃与挡风玻璃完全透明。
+- **视野中心圆锥限制 & F-35 透视座舱（可选）**：开启 `CenterLimitEnabled` （默认）后，可将 VISR 限制在视野中心的圆锥区域内；在座舱视角下支持穿透本机所有不透明非玻璃结构（机身、座舱框、仪表台、机翼等），以可调透明度叠加显示外部地形与目标，同时保持座舱玻璃与挡风玻璃完全透明。
 - **透明材质隔离**：玻璃、灯光贴图、云雾、尾焰与粒子特效不参与 VISR 遮挡或描边。
 - **可折叠 F1 配置菜单 & 调色器**：支持按分组逐级折叠的 ConfigurationManager 界面，提供色板预览与 Hex/滑块实时调色。
 - **原生按键绑定 & 专属径向菜单图标**：`Toggle VISR` 直接注册到游戏原生 `Options -> Controls` 键位设置（默认 `K`），主径向菜单（Radial Menu）注入专属 `VISR` 图标（内置打包于 DLL 中，无需额外图片文件）。
@@ -38,24 +38,24 @@
 | **图 4** | 低能见度环境（浓雾 / 云层穿行）下的轮廓增强对比（左：关闭 VISR；右：开启 VISR） | ![图 4 — 浓雾/云层低能见度对比](docs/assets/screenshots/04-low-visibility.jpg) |
 | **图 5** | 径向菜单专属 `VISR` 图标（支持原生 `Options -> Controls` 自定义按键，默认 `K`） | ![图 5 — 径向菜单 VISR 图标](docs/assets/screenshots/05-radial-menu.jpg) |
 | **图 6** | F1 可折叠配置菜单与实时参数调节界面 | ![图 6 — F1 可折叠配置菜单](docs/assets/screenshots/06-f1-config-menu.png) |
+| **图 7-8** | 数据链联动机制说明（Limited 模式）| 图 7 — 敌方基地建筑物被点亮前：未知的中立与敌方建筑不显示<br>![图 7 — Limited：点亮前](docs/assets/screenshots/07-limited-before-datalink.jpg)<br>图 8 — 敌方基地建筑物被点亮后<br>![图 8 — Limited：点亮后](docs/assets/screenshots/08-limited-after-datalink.jpg) |
 
 ---
 
 ## 预期的对平衡性影响
 
 - 使用本 Mod 的玩家会在**低能见度（如浓雾、云层等）场景**下获得额外的视觉态势感知能力，这是本 Mod 的核心功能；本 Mod 不修改任何雷达、传感器索敌、武器性能、伤害或视距逻辑，仅对客户端已有的场景几何体做视觉轮廓叠加。
-- **`Limited` 是默认模式，并受数据链约束。** 敌方飞机、舰船、地面车辆与导弹只有在本方阵营 `FactionHQ.trackingDatabase` 中存在实时航迹时才会被绘制——判定直接调用游戏自身的 `FactionHQ.IsTargetBeingTracked`（4 秒新鲜度窗口）。未被探测或已 STALE 的目标完全不渲染，因此 VISR 不可能暴露超出本机传感器与数据链已知范围的目标。敌方**与中立**建筑在 `Limited` 下只有在本方数据链持有实时航迹时才会显示，未点亮时直接隐藏（不再改走中立通道）；我方建筑始终显示。机场静态结构没有独立航迹：`Limited` 下只有我方基地的结构保留建筑通道，非我方一律按固定基础设施绘制（与道路、地形附属物同一 `Static` 通道），不再带阵营色。
-- **多人模式一律 `Limited`，房主与客机相同。** 只要进入联机会话，VISR 就固定为 `Limited`，模式项在联机期间锁定，退出房间后恢复进房前的配置。这是一条统一规则，不再依赖房主判定，任何人都没有豁免。
-- **`Boost` 模式是经典的全场景叠加，仅属于单人功能。** 开启时 HUD 显示 `VISR-Boost`，默认的 `Limited` 模式保持普通 `VISR` 标识。
-- **诊断工具不进入发行版。** MaskDebug、ForceUnits、MaskAll 与单位导出只在开发版（`tools/build.ps1 -Dev`）中编译，发行版 DLL 中不存在任何痕迹；开发版无需解锁码，单人与本地联机测试时可直接使用。
+- **`Limited` 是默认模式，并受数据链约束。** 敌方飞机、舰船、地面车辆与导弹只有在本方阵营 `FactionHQ.trackingDatabase` 中存在实时航迹时才会被绘制——判定直接调用游戏自身的 `FactionHQ.IsTargetBeingTracked`。未被探测或已 STALE 的目标完全不渲染，因此 VISR 不可能暴露超出本机传感器与数据链已知范围的目标。敌方**与中立**建筑在 `Limited` 下只有在本方数据链持有实时航迹时才会显示，未点亮时直接隐藏；我方建筑始终显示。机场静态结构没有独立航迹：`Limited` 下只有我方基地的结构保留建筑通道，非我方一律按固定基础设施（`Static`，与道路、地形附属物同一通道）绘制，不再带阵营色。因此，本 Mod 不会提供比游戏内 HUD 更多的态势信息。
+- **多人模式一律 `Limited`，房主与客机相同。** 只要进入联机会话，VISR 就固定为 `Limited`，模式项在联机期间锁定，退出房间后恢复之前的配置。这是一条统一规则，不再依赖房主判定，任何人都没有豁免。本 Mod 在多人游戏中唯一的平衡性风险是可增强玩家在恶劣天气中对地形的感知能力，而这是可以忽略不计的，且其他客户端 Mod  （如 NOXMFD 的 TGP IR 窗口可以提供类似或更好的能力）。
+- **`Boost` 模式是经典的全场景叠加，仅属于单人功能。** 开启时 HUD 显示 `VISR-Boost`。
 
 ---
 
 ## 预期的性能影响
 
-- **开启 VISR 时**：受当前画面内单位数量与观察视角影响，FPS 可能出现 **5% – 30%** 的下降；
+- **开启 VISR 时**：受当前画面内单位数量与观察视角影响，FPS 可能出现 **5% – 30%** 的下降，在极端负载场景下可能有更大的性能下降；
 - **作者测试场景实测参考**：
-  - **测试硬件**：AMD Ryzen 9 7945HX with Radeon / NVIDIA GeForce RTX 4060 Laptop GPU
+  - **测试硬件**：AMD Ryzen 9 7945HX with Radeon Graphics/ NVIDIA GeForce RTX 4060 Laptop GPU
   - **测试条件**：*Escalation* 任务、`2560×1440` 分辨率、关闭帧率限制（FPS Cap Off）、图形设置高（High）
   - **实测表现**：最低 FPS **不低于 60 FPS**；
 - **关闭 VISR 时**：仅需按下快捷键或通过径向菜单关闭 VISR 状态（`VISR off`），渲染通道完全跳过，**对游戏无任何性能影响**。
@@ -70,6 +70,10 @@
 | Mod 框架 | BepInEx `5.4.23+`（**5.x，不支持 6.x**） |
 | 运行平台 | Windows x64 / Direct3D 11 |
 | 配置界面（推荐） | `BepInEx.ConfigurationManager`（游戏内按 `F1` 打开） |
+
+### 已知问题
+
+有报告指出本 Mod 可能在 **BepInEx `5.4.26`** 下无法正常加载，暂时未有复现记录，需要进一步调查。
 
 ---
 
@@ -112,14 +116,14 @@
 | `4. Full Color - Units` | `Friendly*` / `Enemy*` / `Neutral*` | 蓝/红/灰预设 | 广义单位（建筑/空中/水面/地面）按我方、敌方、中立三类分色 |
 | | `FillStrength` | `0.14` | 单位与建筑填充强度 |
 | `5. Effects` | `NoiseEnabled` / `Strength` | `false` / `1.0` | 夜视仪风格噪点与强度 |
-| | `CenterLimitEnabled` / `Angle` | `false` / `52.3` | 限制叠加在视野中心圆锥角度内 |
+| | `CenterLimitEnabled` / `Angle` | `true` / `52.3` | 限制叠加在视野中心圆锥角度内（默认开启） |
 | | `CenterLimitCockpitOverlay` / `Opacity` | `true` / `0.23` | 座舱视角透视本机非玻璃部位叠加开关与不透明度 |
 | `6. Performance` | `HiZOcclusionCulling` | `false` | 可选 GPU Hi-Z 遮挡剔除（跳过被地形和近景遮挡的远景实例） |
 | | `PropMaxDistance` / `BuildingMaxDistance` | `30000` / `30000` | 静态杂物 / 建筑与景物最大距离（米，`0 = 不限制`） |
 | | `MinDetailPixels` | `1.2` | 静态杂物 / 景物最小投影像素半径（`0 = 关闭`） |
 | | `UnitMaxDistance` / `UnitMinDetailPixels` | `0` / `0` | 活动单位最大距离与最小投影像素半径（默认关闭以保证目标稳定可见） |
 | | `ExperimentalConeCulling` | `false` | 实验性 CPU 圆锥裁剪（近距离大物体可能闪烁） |
-| `99. Debug` | `MaskDebug` / `MaskAll` / `ForceUnits` / `ExportUnitsKey` | `false` / `F8` | **仅开发版**（`tools/build.ps1 -Dev`）；发行版 DLL 中不存在这些配置，开发版中无需解锁码即可使用 |
+
 
 ---
 

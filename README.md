@@ -21,7 +21,7 @@
 - **Dual Colour Modes**:
   - **Full Color (`FullColor`, default)**: Classifies all broad units (buildings, air, sea, and ground units) into three faction groups (**Friendly / Enemy / Neutral**), with independent styling for terrain, static props, coastlines, and sky.
   - **Monochrome (`Monochrome`)**: Applies a unified outline colour paired with separate solid object and sky fill tints.
-- **Center Vision Cone & F-35 See-Through Cockpit (Optional)**: Enable `CenterLimitEnabled` to confine VISR to a forward view cone; in cockpit view, non-glass opaque aircraft structures (fuselage, canopy frame, glare shield/dashboard, MFD bezel, etc.) can become semi-transparent see-through windows while keeping canopy glass and windshields completely clear.
+- **Center Vision Cone & F-35 See-Through Cockpit (Optional)**: Enable `CenterLimitEnabled` (the default) to confine VISR to a forward view cone; in cockpit view, non-glass opaque aircraft structures (fuselage, canopy frame, glare shield/dashboard, MFD bezel, etc.) can become semi-transparent see-through windows while keeping canopy glass and windshields completely clear.
 - **Transparent Material Isolation**: Glass, light decals/cards, clouds, exhaust plumes, and particle effects never occlude or pick up outlines.
 - **Collapsible F1 Config Menu**: Organised sections inside `BepInEx.ConfigurationManager` with live sliders, colour swatches, and hex input.
 - **Native Keybind & Custom Radial Menu Icon**: Registers `Toggle VISR` directly into *Nuclear Option*'s native `Options -> Controls` bindings (default `K`) and injects a dedicated `VISR` icon into the radial menu (embedded in `NOVISR.dll`, no extra image files needed).
@@ -38,24 +38,24 @@
 | **4** | **Low-Visibility Contrast** — Dense fog / cloud penetration comparison (Left: VISR Off; Right: VISR On) | ![Screenshot 4 — Low Visibility Comparison](docs/assets/screenshots/04-low-visibility.jpg) |
 | **5** | **Radial Menu `VISR` Icon** — Native `Options -> Controls` binding support (default hotkey: `K`) | ![Screenshot 5 — Radial Menu Icon](docs/assets/screenshots/05-radial-menu.jpg) |
 | **6** | **F1 Collapsible Configuration Menu** — Live tuning inside `ConfigurationManager` | ![Screenshot 6 — F1 Configuration Menu](docs/assets/screenshots/06-f1-config-menu.png) |
+| **7–8** | **Datalink-driven reveal (`Limited` mode)** — Fig. 7: before the enemy base is lit up; Fig. 8: after it is lit up | Fig. 7 — before the enemy base is lit up: unknown neutral and enemy buildings stay hidden<br>![Screenshot 7 — Limited: before detection](docs/assets/screenshots/07-limited-before-datalink.jpg)<br>Fig. 8 — after the enemy base is lit up<br>![Screenshot 8 — Limited: after detection](docs/assets/screenshots/08-limited-after-datalink.jpg) |
 
 ---
 
 ## Expected Gameplay Balance Impact
 
 - Players using this mod gain extra situational awareness in **low-visibility conditions (heavy fog, cloud layers, etc.)**, which is the intended feature. No radar, sensor locking, weapon performance, damage or detection-range logic is altered; VISR only draws an outline/fill overlay over geometry the client already has.
-- **`Limited` is the default mode and is datalink-gated.** Enemy aircraft, ships, ground vehicles and missiles are only drawn while the player's own faction `FactionHQ.trackingDatabase` holds a live contact for them — the same four-second freshness window the game itself uses for `FactionHQ.IsTargetBeingTracked`. Undetected and stale contacts are never rendered, so VISR cannot reveal more than the aircraft's own sensors and datalink already know. Enemy **and** neutral buildings are hidden outright until the datalink holds a live contact for them — no neutral-colour fallback — and only friendly structures are always drawn. Airbase static props carry no per-object track, so in this mode only your own base structures keep the building channel; every other airbase structure is drawn as fixed infrastructure — the same `Static` channel used for roads and terrain props — instead of a faction colour.
-- **Multiplayer is always `Limited` — for host and guest alike.** Any networked session pins VISR to `Limited`, the mode entry is locked while connected, and the configured mode is restored when the session ends. This is a flat rule rather than a host check, so no player can claim an exemption.
-- **`Boost` mode is the classic full-scene overlay and is a single-player feature.** When it is active the HUD reads `VISR-Boost`; the default `Limited` mode keeps the plain `VISR` badge.
-- **Diagnostic tools are not part of the release build.** Mask debug, force-unit redraw, the mask-all bypass and the on-disk unit dump are compiled only into development builds (`tools/build.ps1 -Dev`); the release DLL contains no trace of them. Development builds expose them without any unlock step, so they can be used for testing in single player and in a local multiplayer session alike.
+- **`Limited` is the default mode and is datalink-gated.** Enemy aircraft, ships, ground vehicles and missiles are only drawn while the player's own faction `FactionHQ.trackingDatabase` holds a live contact for them — VISR calls the game's own `FactionHQ.IsTargetBeingTracked` directly. Undetected or stale contacts are never rendered, so VISR cannot reveal more than the aircraft's own sensors and datalink already know. Enemy **and** neutral buildings are only shown once the datalink holds a live contact; before that they are hidden outright (no neutral-colour fallback), and friendly structures are always drawn. Airbase static props have no independent track: only your own base structures keep the building channel, and every other airbase structure is drawn as fixed infrastructure (the `Static` channel shared with roads and terrain props) instead of a faction colour. As a result, the mod never provides more situational information than the in-game HUD.
+- **Multiplayer is always `Limited` — for host and guest alike.** Any networked session pins VISR to `Limited`, the mode entry is locked while connected, and the previously configured mode is restored when the session ends. This is a flat rule rather than a host check, so no player can claim an exemption. The only balance risk in multiplayer is improved terrain awareness in bad weather, which is negligible — other client-side mods (such as NOXMFD's TGP IR window) offer similar or better capability.
+- **`Boost` mode is the classic full-scene overlay and is a single-player feature.** When it is active the HUD reads `VISR-Boost`.
 
 ---
 
 ## Expected Performance Impact
 
-- **With VISR active**: Expect roughly a **5% – 30% FPS reduction** depending on unit count in view and camera angle.
+- **With VISR active**: Expect roughly a **5% – 30% FPS reduction** depending on unit count in view and camera angle, with potentially larger drops under extreme load.
 - **Author benchmark reference**:
-  - **Hardware**: AMD Ryzen 9 7945HX with Radeon / NVIDIA GeForce RTX 4060 Laptop GPU
+  - **Hardware**: AMD Ryzen 9 7945HX with Radeon Graphics / NVIDIA GeForce RTX 4060 Laptop GPU
   - **Conditions**: *Escalation* mission, `2560×1440` resolution, FPS cap Off, High graphics settings
   - **Measured result**: Minimum FPS **stays at or above 60 FPS**
 - **With VISR off**: Toggling VISR off via hotkey or the radial menu completely skips all VISR render passes with **zero performance impact**.
@@ -70,6 +70,10 @@
 | Mod Loader | BepInEx `5.4.23+` (**BepInEx 5.x only; 6.x is not supported**) |
 | Platform | Windows x64 / Direct3D 11 |
 | Config UI (Recommended) | `BepInEx.ConfigurationManager` (press `F1` in-game) |
+
+### Known Issues
+
+Some reports indicate the mod may fail to load under **BepInEx `5.4.26`**. It has not been reproduced yet and needs further investigation.
 
 ---
 
@@ -112,14 +116,13 @@
 | `4. Full Color - Units` | `Friendly*` / `Enemy*` / `Neutral*` | Blue / Red / Grey presets | Broad unit/building outline and fill colours by faction |
 | | `FillStrength` | `0.14` | Interior fill strength for units and buildings |
 | `5. Effects` | `NoiseEnabled` / `Strength` | `false` / `1.0` | Night-vision style animated grain |
-| | `CenterLimitEnabled` / `Angle` | `false` / `52.3` | Constrain VISR to a center view cone |
+| | `CenterLimitEnabled` / `Angle` | `true` / `52.3` | Constrain VISR to a center view cone (default on) |
 | | `CenterLimitCockpitOverlay` / `Opacity` | `true` / `0.23` | F-35 cockpit see-through toggle & opacity over non-glass parts |
 | `6. Performance` | `HiZOcclusionCulling` | `false` | Optional GPU Hi-Z occlusion culling for distant geometry |
 | | `PropMaxDistance` / `BuildingMaxDistance` | `30000` / `30000` | Max draw distance (metres, `0 = unlimited`) for props / buildings |
 | | `MinDetailPixels` | `1.2` | Minimum projected radius (px, `0 = disabled`) for static clutter |
 | | `UnitMaxDistance` / `UnitMinDetailPixels` | `0` / `0` | Active unit distance & pixel thresholds (`0 = disabled` for pop-free tracking) |
 | | `ExperimentalConeCulling` | `false` | Experimental CPU cone culling (can pop on close objects) |
-| `99. Debug` | `MaskDebug` / `MaskAll` / `ForceUnits` / `ExportUnitsKey` | `false` / `F8` | **Development builds only** (`tools/build.ps1 -Dev`). Not present in the release DLL; in dev builds they are available immediately (no unlock code) |
 
 ---
 
