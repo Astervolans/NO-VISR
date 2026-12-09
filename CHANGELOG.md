@@ -3,6 +3,14 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 1.0.3(47) — 2026-12-09
+
+### Fixed
+- **Direct3D 12 / Vulkan 下所有着色器不可用（玩家反馈）**：`unity/ProjectSettings` 之前使用默认的 Auto Graphics API，构建出的 `novisr.shaders` 只包含 Direct3D 11 程序。玩家以 `-force-d3d12`（DLSS / NuclearOptionDLSS）或 `-force-vulkan` 启动游戏时，`Shader.isSupported` 对全部 5 个 shader 返回 false，日志出现 `Shader is not supported by the current graphics API`，VISR 完全失效。
+  - [BuildShaderBundle](unity/Assets/NOVISR/Editor/BuildShaderBundle.cs) 现在在构建前显式调用 `PlayerSettings.SetGraphicsAPIs`，把 Windows 图形 API 固定为 `Direct3D11 + Direct3D12 + Vulkan`；`ProjectSettings.asset` 同步固化，后续构建不会再回退成仅 D3D11。
+  - `dist/novisr.shaders` 重新构建：127,552 → 231,232 字节。已用真实设备验证：`-force-d3d11`、`-force-d3d12`、`-force-vulkan` 三种设备下 5 个 shader 均 `supported=True`。
+  - [ShaderBundle](src/NOVISR/Rendering/ShaderBundle.cs) 的错误信息现在带上 `SystemInfo.graphicsDeviceType`，并在 bundle 与当前 API 不匹配时明确提示升级到 1.0.3+。
+
 ## 1.0.2(45) — 2026-12-08
 
 ### 版本方案 / Versioning

@@ -13,13 +13,13 @@ namespace NOVISR.Core
         /// string into <see cref="Version"/> and skips plugins whose version is invalid,
         /// so the build number cannot live here.
         /// </summary>
-        internal const string Version = "1.0.2";
+        internal const string Version = "1.0.3";
 
         /// <summary>Monotonic build number carried over from the 0.2.x line.</summary>
-        internal const string BuildNumber = "45";
+        internal const string BuildNumber = "47";
 
-        /// <summary>Version text shown in logs, docs and the release notes: <c>1.0.2(45)</c>.</summary>
-        internal const string DisplayVersion = "1.0.2(45)";
+        /// <summary>Version text shown in logs, docs and the release notes: <c>1.0.3(47)</c>.</summary>
+        internal const string DisplayVersion = "1.0.3(47)";
 
         /// <summary>File name of the shader AssetBundle shipped next to the DLL.</summary>
         internal const string ShaderBundleFile = "novisr.shaders";
