@@ -21,7 +21,7 @@
 - **Dual Colour Modes**:
   - **Full Color (`FullColor`, default)**: Classifies all broad units (buildings, air, sea, and ground units) into three faction groups (**Friendly / Enemy / Neutral**), with independent styling for terrain, static props, coastlines, and sky.
   - **Monochrome (`Monochrome`)**: Applies a unified outline colour paired with separate solid object and sky fill tints.
-- **Center Vision Cone & F-35 See-Through Cockpit (Optional)**: Enable `CenterLimitEnabled` (the default) to confine VISR to a forward view cone; in cockpit view, non-glass opaque aircraft structures (fuselage, canopy frame, glare shield/dashboard, MFD bezel, etc.) can become semi-transparent see-through windows while keeping canopy glass and windshields completely clear.
+- **Center Vision Cone & F-35 See-Through Cockpit (default on)**: `CenterLimitEnabled` is on by default and confines VISR to a forward view cone — turn it off in `5. Effects` for a full-screen overlay. In cockpit view, non-glass opaque aircraft structures (fuselage, canopy frame, glare shield/dashboard, MFD bezel, etc.) can become semi-transparent see-through windows while keeping canopy glass and windshields completely clear.
 - **Transparent Material Isolation**: Glass, light decals/cards, clouds, exhaust plumes, and particle effects never occlude or pick up outlines.
 - **Collapsible F1 Config Menu**: Organised sections inside `BepInEx.ConfigurationManager` with live sliders, colour swatches, and hex input.
 - **Native Keybind & Custom Radial Menu Icon**: Registers `Toggle VISR` directly into *Nuclear Option*'s native `Options -> Controls` bindings (default `K`) and injects a dedicated `VISR` icon into the radial menu (embedded in `NOVISR.dll`, no extra image files needed).
