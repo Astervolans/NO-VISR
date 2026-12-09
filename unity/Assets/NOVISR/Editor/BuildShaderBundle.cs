@@ -14,14 +14,16 @@ namespace NOVISR.Editor
     {
         private const string BundleName = "novisr.shaders";
 
-        // The mod must work both on the default Direct3D 11 path and on Direct3D 12,
-        // which players force for DLSS (NuclearOptionDLSS). A bundle built with the
-        // default "Auto Graphics API" only carries Direct3D 11 programs, and every
-        // shader then reports "not supported by the current graphics API".
+        // The mod must work on every API the game can run on: the default Direct3D 11
+        // path, Direct3D 12 (players force it for DLSS / NuclearOptionDLSS) and Vulkan
+        // (players force it for performance, or when a driver picks it). A bundle built
+        // with the default "Auto Graphics API" only carries Direct3D 11 programs, and
+        // every shader then reports "not supported by the current graphics API".
         private static readonly GraphicsDeviceType[] WindowsGraphicsApis =
         {
             GraphicsDeviceType.Direct3D11,
             GraphicsDeviceType.Direct3D12,
+            GraphicsDeviceType.Vulkan,
         };
 
         private static readonly string[] ShaderAssets =

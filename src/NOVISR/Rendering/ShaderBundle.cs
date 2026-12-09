@@ -103,8 +103,8 @@ namespace NOVISR.Rendering
                     Core.Log.Error("Shader bundle did not contain a usable VISR shader set for " +
                                    SystemInfo.graphicsDeviceType + ". " +
                                    "Bundles built before 1.0.3 only contain Direct3D 11 programs; " +
-                                   "if the game is running Direct3D 12 (for example with the DLSS mod or " +
-                                   "-force-d3d12), update NO-VISR to 1.0.3 or later.");
+                                   "if the game is running Direct3D 12 (DLSS mod / -force-d3d12) or " +
+                                   "Vulkan (-force-vulkan), update NO-VISR to 1.0.3 or later.");
                     Dispose();
                     return false;
                 }

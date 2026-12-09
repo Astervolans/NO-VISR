@@ -75,7 +75,7 @@
 
 Some reports indicate the mod may fail to load under **BepInEx `5.4.26`**. It has not been reproduced yet and needs further investigation.
 
-Releases before **1.0.3** shipped a shader bundle with Direct3D 11 programs only, so the overlay did nothing when the game ran Direct3D 12 (for example the DLSS mod or `-force-d3d12`). 1.0.3 and newer include both Direct3D 11 and Direct3D 12 programs.
+Releases before **1.0.3** shipped a shader bundle with Direct3D 11 programs only, so the overlay did nothing when the game ran Direct3D 12 (DLSS mod or `-force-d3d12`) or Vulkan (`-force-vulkan`). 1.0.3 and newer include Direct3D 11, Direct3D 12 and Vulkan programs.
 
 ---
 
@@ -101,7 +101,7 @@ Releases before **1.0.3** shipped a shader bundle with Direct3D 11 programs only
 
 ---
 
-## Default Settings (`1.0.3(46)`)
+## Default Settings (`1.0.3(47)`)
 
 | Section | Setting | Default | Description |
 | --- | --- | --- | --- |

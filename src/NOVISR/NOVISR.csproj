@@ -6,8 +6,8 @@
     <RootNamespace>NOVISR</RootNamespace>
     <Version>1.0.3</Version>
     <AssemblyVersion>1.0.3.0</AssemblyVersion>
-    <FileVersion>1.0.3.46</FileVersion>
-    <InformationalVersion>1.0.3(46)</InformationalVersion>
+    <FileVersion>1.0.3.47</FileVersion>
+    <InformationalVersion>1.0.3(47)</InformationalVersion>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
