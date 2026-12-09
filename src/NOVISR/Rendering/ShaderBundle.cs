@@ -59,7 +59,8 @@ namespace NOVISR.Rendering
 
                     if (!shader.isSupported)
                     {
-                        Core.Log.Error("Shader is not supported by the current graphics API: " + shader.name);
+                        Core.Log.Error("Shader is not supported by the current graphics API (" +
+                                       SystemInfo.graphicsDeviceType + "): " + shader.name);
                         continue;
                     }
 
@@ -99,7 +100,11 @@ namespace NOVISR.Rendering
 
                 if (!Loaded)
                 {
-                    Core.Log.Error("Shader bundle did not contain all four VISR shaders.");
+                    Core.Log.Error("Shader bundle did not contain a usable VISR shader set for " +
+                                   SystemInfo.graphicsDeviceType + ". " +
+                                   "Bundles built before 1.0.3 only contain Direct3D 11 programs; " +
+                                   "if the game is running Direct3D 12 (for example with the DLSS mod or " +
+                                   "-force-d3d12), update NO-VISR to 1.0.3 or later.");
                     Dispose();
                     return false;
                 }

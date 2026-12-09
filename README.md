@@ -75,6 +75,8 @@
 
 Some reports indicate the mod may fail to load under **BepInEx `5.4.26`**. It has not been reproduced yet and needs further investigation.
 
+Releases before **1.0.3** shipped a shader bundle with Direct3D 11 programs only, so the overlay did nothing when the game ran Direct3D 12 (for example the DLSS mod or `-force-d3d12`). 1.0.3 and newer include both Direct3D 11 and Direct3D 12 programs.
+
 ---
 
 ## Installation & Usage
@@ -99,7 +101,7 @@ Some reports indicate the mod may fail to load under **BepInEx `5.4.26`**. It ha
 
 ---
 
-## Default Settings (`1.0.2(45)`)
+## Default Settings (`1.0.3(46)`)
 
 | Section | Setting | Default | Description |
 | --- | --- | --- | --- |
