@@ -70,6 +70,7 @@ namespace NOVISR.Rendering
         private bool _maskYFlipped;
         private bool _cockpitYFlipped;
         private float _maskCameraFov = 60f;
+        private bool _maskPassConeScissorAllowed = true;
         private bool _loggedNoTargets;
         private bool _loggedFirstFrame;
         private bool _loggedCockpitCam;
@@ -343,6 +344,10 @@ namespace NOVISR.Rendering
                     data.scriptableRenderer.EnqueuePass(_maskPass);
 
                     bool deferCompositeToCockpitCam = cockpitMode && _lastCockpitSeenFrame >= Time.frameCount - 2;
+                    // When the composite runs on the separate cockpit camera, scissoring
+                    // the main-camera mask pass with the main aspect could clip pixels the
+                    // cockpit composite still reads. Keep the mask pass full-screen there.
+                    _maskPassConeScissorAllowed = !deferCompositeToCockpitCam;
                     if (!deferCompositeToCockpitCam)
                     {
                         if (useCockpitMask && (camera.cullingMask & (1 << PhysicsLayers.Cockpit)) != 0)
@@ -547,6 +552,21 @@ namespace NOVISR.Rendering
 #endif
                               _targets.EnsureHiZ(descriptor.width, descriptor.height);
 
+                bool allowScissor = true;
+#if NOVISR_DEV
+                allowScissor = !maskDebug && !Diag.MaskAll && !Diag.ForceUnits;
+#endif
+                float maskAspect = descriptor.height > 0
+                    ? (float)descriptor.width / descriptor.height
+                    : 1f;
+                Rect maskScissor = default;
+                bool useConeScissor = allowScissor &&
+                                      _maskPassConeScissorAllowed &&
+                                      TryGetCenterConeScissorRect(
+                                          _maskCameraFov, maskAspect,
+                                          _targets.Width, _targets.Height,
+                                          out maskScissor);
+
 #if NOVISR_DEV
                 long t0 = maskDebug ? Stopwatch.GetTimestamp() : 0L;
 #endif
@@ -572,7 +592,7 @@ namespace NOVISR.Rendering
                 CommandBuffer cmd = CommandBufferPool.Get("NOVISR Mask");
                 try
                 {
-                    RenderDepthPrepass(cmd, camera, useHiZ, maskDebug);
+                    RenderDepthPrepass(cmd, camera, useHiZ, maskDebug, useConeScissor, maskScissor);
                     RenderMask(cmd, camera, renderer);
                     RenderCockpitUnitMask(cmd, camera, renderer, useCockpitMask);
 #if NOVISR_DEV
@@ -649,17 +669,34 @@ namespace NOVISR.Rendering
             return count;
         }
 
-        private void RenderDepthPrepass(CommandBuffer cmd, Camera camera, bool useHiZ, bool enableDebugStats)
+        private void RenderDepthPrepass(
+            CommandBuffer cmd,
+            Camera camera,
+            bool useHiZ,
+            bool enableDebugStats,
+            bool useConeScissor,
+            Rect coneScissor)
         {
+            // The clear must cover the whole target even when the draw is scissored:
+            // the Hi-Z pyramid consumes the full depth target, and stale near depth
+            // outside the cone could falsely occlude geometry that is visible in it.
             cmd.SetRenderTarget(_targets.Depth.colorBuffer, _targets.Depth.depthBuffer);
+            cmd.DisableScissorRect();
             cmd.ClearRenderTarget(true, true, new Color(FarSentinel, 0f, 0f, 1f));
 
             cmd.SetRenderTarget(_targets.Mask.colorBuffer);
+            cmd.DisableScissorRect();
             cmd.ClearRenderTarget(false, true, Color.clear);
 
             _mrtColors[0] = _targets.Depth.colorBuffer;
             _mrtColors[1] = _targets.Mask.colorBuffer;
             cmd.SetRenderTarget(_mrtColors, _targets.Depth.depthBuffer);
+
+            // Composite only reads mask/depth inside the center cone. Scissoring the
+            // mask pass to the cone's screen-space bounding box (plus outline margin)
+            // is pixel-identical for every pixel the composite can emit.
+            if (useConeScissor)
+                cmd.EnableScissorRect(coneScissor);
 
             if (!useHiZ)
             {
@@ -699,6 +736,7 @@ namespace NOVISR.Rendering
             }
 #endif
 
+            cmd.DisableScissorRect();
             RestoreCameraTarget(cmd, renderer);
         }
 
@@ -834,7 +872,7 @@ namespace NOVISR.Rendering
                 cmd.SetRenderTarget(color);
         }
 
-        private static void SafeRestoreCameraTarget(ScriptableRenderContext context, ScriptableRenderer renderer)
+        private void SafeRestoreCameraTarget(ScriptableRenderContext context, ScriptableRenderer renderer)
         {
             if (renderer == null || renderer.cameraColorTargetHandle == null)
                 return;
@@ -842,6 +880,8 @@ namespace NOVISR.Rendering
             CommandBuffer cmd = CommandBufferPool.Get("NOVISR Restore");
             try
             {
+                if (_targets.Width > 0 && _targets.Height > 0)
+                    cmd.DisableScissorRect();
                 RestoreCameraTarget(cmd, renderer);
                 context.ExecuteCommandBuffer(cmd);
             }
@@ -883,6 +923,17 @@ namespace NOVISR.Rendering
                     : Mathf.Max(0.1f, camera.aspect);
                 ApplyCompositeProperties(aspect);
 
+                bool allowScissor = true;
+#if NOVISR_DEV
+                allowScissor = !Diag.MaskDebug && !Diag.MaskAll && !Diag.ForceUnits;
+#endif
+                Rect compositeScissor = default;
+                bool useConeScissor = allowScissor &&
+                                      TryGetCenterConeScissorRect(
+                                          _maskCameraFov, aspect,
+                                          descriptor.width, descriptor.height,
+                                          out compositeScissor);
+
                 CommandBuffer cmd = CommandBufferPool.Get("NOVISR Composite");
                 try
                 {
@@ -893,7 +944,11 @@ namespace NOVISR.Rendering
                     bool flipV = SystemInfo.graphicsUVStartsAtTop && (_maskYFlipped == compositeYFlipped);
                     Mesh quad = flipV ? _fullscreenQuadFlipped : _fullscreenQuad;
 
+                    if (useConeScissor)
+                        cmd.EnableScissorRect(compositeScissor);
                     cmd.DrawMesh(quad, Matrix4x4.identity, _compositeMaterial, 0, 0);
+                    if (useConeScissor)
+                        cmd.DisableScissorRect();
                     context.ExecuteCommandBuffer(cmd);
                 }
                 finally
@@ -905,6 +960,56 @@ namespace NOVISR.Rendering
             {
                 ReportError("composite pass", e);
             }
+        }
+
+        /// <summary>
+        /// Screen-space bounding box of the center-limit cone, expanded by the
+        /// maximum outline sample radius. Returns false when the whole target must
+        /// be drawn (feature off, cone covering the screen, or invalid size).
+        /// </summary>
+        private bool TryGetCenterConeScissorRect(
+            float fovY,
+            float aspect,
+            int width,
+            int height,
+            out Rect scissor)
+        {
+            scissor = new Rect(0f, 0f, width, height);
+            if (!_config.CenterLimitEnabled.Value || width <= 0 || height <= 0)
+                return false;
+
+            float halfAngle = Mathf.Clamp(_config.CenterLimitAngle.Value, 1f, 180f) * 0.5f * Mathf.Deg2Rad;
+            if (halfAngle >= Mathf.PI * 0.5f - 0.001f)
+                return false;
+
+            float tanHalfFovY = Mathf.Tan(Mathf.Clamp(fovY, 1f, 179f) * 0.5f * Mathf.Deg2Rad);
+            if (tanHalfFovY <= 0.00001f)
+                return false;
+
+            float tanHalfAngle = Mathf.Tan(halfAngle);
+            float safeAspect = Mathf.Max(0.1f, aspect);
+            float halfNdcX = tanHalfAngle / (tanHalfFovY * safeAspect);
+            float halfNdcY = tanHalfAngle / tanHalfFovY;
+
+            // The shader samples up to OutlineWidth pixels away from each pixel that
+            // lies inside the cone. Pad by that radius plus a little rounding room.
+            float outlinePad = Mathf.Clamp(_config.OutlineWidth.Value, 0.5f, 6f) + 2f;
+            float halfPxX = halfNdcX * width * 0.5f + outlinePad;
+            float halfPxY = halfNdcY * height * 0.5f + outlinePad;
+
+            int xMin = Mathf.Clamp(Mathf.FloorToInt(width * 0.5f - halfPxX), 0, width);
+            int xMax = Mathf.Clamp(Mathf.CeilToInt(width * 0.5f + halfPxX), 0, width);
+            int yMin = Mathf.Clamp(Mathf.FloorToInt(height * 0.5f - halfPxY), 0, height);
+            int yMax = Mathf.Clamp(Mathf.CeilToInt(height * 0.5f + halfPxY), 0, height);
+
+            if (xMax <= xMin || yMax <= yMin)
+                return false;
+
+            if (xMin == 0 && yMin == 0 && xMax == width && yMax == height)
+                return false;
+
+            scissor = new Rect(xMin, yMin, xMax - xMin, yMax - yMin);
+            return true;
         }
 
         private void ApplyCompositeProperties(float aspect)
