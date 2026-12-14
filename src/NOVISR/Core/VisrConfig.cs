@@ -227,22 +227,25 @@ namespace NOVISR.Core
                     new AcceptableValueRange<float>(0f, 1f)));
 
             // -- 6. Performance --------------------------------------------
-            HiZOcclusionCulling = file.Bind("6. Performance", "HiZOcclusionCulling", false,
-                Desc("Use GPU Hi-Z occlusion culling to skip distant geometry hidden behind terrain and near buildings.", 120));
+            HiZOcclusionCulling = file.Bind("6. Performance", "HiZOcclusionCulling", true,
+                Desc("Use GPU Hi-Z occlusion culling to skip distant geometry hidden behind terrain and near buildings. " +
+                     "Turn this off if distant objects pop or disappear.", 120));
             PropMaxDistance = file.Bind("6. Performance", "PropMaxDistance", 30000f,
                 Desc("Maximum distance (metres) for non-airbase static props. 0 = unlimited (no distance cull).", 100,
                     new AcceptableValueRange<float>(0f, 50000f)));
             BuildingMaxDistance = file.Bind("6. Performance", "BuildingMaxDistance", 30000f,
                 Desc("Maximum distance (metres) for buildings and scenery. Terrain, aircraft, ships and missiles are unaffected. 0 = unlimited (no distance cull).", 90,
                     new AcceptableValueRange<float>(0f, 50000f)));
-            MinDetailPixels = file.Bind("6. Performance", "MinDetailPixels", 1.2f,
+            MinDetailPixels = file.Bind("6. Performance", "MinDetailPixels", 2.5f,
                 Desc("Minimum projected radius (pixels) for static clutter props and scenery (units and buildings are unaffected). 0 = disable pixel culling.", 80,
                     new AcceptableValueRange<float>(0f, 6f)));
-            UnitMaxDistance = file.Bind("6. Performance", "UnitMaxDistance", 0f,
-                Desc("Maximum distance (metres) for mobile units (aircraft, vehicles, ships). 0 = unlimited.", 75,
+            UnitMaxDistance = file.Bind("6. Performance", "UnitMaxDistance", 40000f,
+                Desc("Maximum distance (metres) for mobile units (aircraft, vehicles, ships). 0 = unlimited. " +
+                     "Lower this for dense battles; raise it if distant units disappear.", 75,
                     new AcceptableValueRange<float>(0f, 100000f)));
-            UnitMinDetailPixels = file.Bind("6. Performance", "UnitMinDetailPixels", 0f,
-                Desc("Minimum projected radius (pixels) for mobile units and buildings (may cause medium-range units to pop when zooming; keep 0 for stability). 0 = disable pixel culling.", 70,
+            UnitMinDetailPixels = file.Bind("6. Performance", "UnitMinDetailPixels", 2.5f,
+                Desc("Minimum projected radius (pixels) for mobile units and buildings. 0 = disable pixel culling. " +
+                     "This is the main dense-unit performance knob; lower it to 0 if medium-range units pop.", 70,
                     new AcceptableValueRange<float>(0f, 6f)));
             ExperimentalConeCulling = file.Bind("6. Performance", "ExperimentalConeCulling", false,
                 Desc("Experimental: cull geometry outside the CenterLimit cone on CPU. Disabled by default because close, large or animated objects can pop.", 60));
@@ -258,6 +261,50 @@ namespace NOVISR.Core
             ExportUnitsKey = file.Bind("99. Debug", "ExportUnitsKey", new KeyboardShortcut(KeyCode.F8),
                 Desc("Write a complete unit dump (nearest first) to the plugin folder.", 70));
 #endif
+
+            MigratePerformanceDefaults(file);
+        }
+
+        /// <summary>
+        /// 1.0.3 shipped with Hi-Z and all unit culling disabled by default. Existing
+        /// cfg files keep those values after an upgrade, so the new defaults would
+        /// never reach current users. Migrate only when every performance value still
+        /// matches the 1.0.3 default; a player who tuned any of them keeps their file.
+        /// </summary>
+        private void MigratePerformanceDefaults(ConfigFile file)
+        {
+            const string markerKey = "NOVISR_PerfDefaults_v1";
+            try
+            {
+                if (PlayerPrefs.GetInt(markerKey, 0) != 0)
+                    return;
+
+                bool oldDefaults =
+                    !HiZOcclusionCulling.Value &&
+                    Mathf.Approximately(UnitMaxDistance.Value, 0f) &&
+                    Mathf.Approximately(UnitMinDetailPixels.Value, 0f) &&
+                    Mathf.Approximately(MinDetailPixels.Value, 1.2f);
+
+                if (oldDefaults)
+                {
+                    HiZOcclusionCulling.Value = true;
+                    UnitMaxDistance.Value = 40000f;
+                    UnitMinDetailPixels.Value = 2.5f;
+                    MinDetailPixels.Value = 2.5f;
+                    file.Save();
+                    Log.Always("VISR migrated 1.0.3 performance defaults to 1.0.4 (Hi-Z + unit culling).");
+                }
+
+                // Write the marker only after a successful save (or when there is
+                // nothing to migrate), so a read-only cfg is retried next launch.
+                PlayerPrefs.SetInt(markerKey, 1);
+                PlayerPrefs.Save();
+            }
+            catch (Exception e)
+            {
+                // A read-only config file must never prevent the plugin from loading.
+                Log.Warn("VISR performance-default migration skipped: " + e.Message);
+            }
         }
     }
 }
