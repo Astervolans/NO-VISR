@@ -294,7 +294,13 @@ debugColor(center, sky)
 | 材质判定 | 每个 `Material` 只算一次，字典缓存 |
 | mask 绘制 | 按 (mesh, submesh, category) 实例化，每批 ≤1023 |
 | CPU | 每帧只收集 Unity 可见目标与打包矩阵；无 `GetComponentsInChildren`、无 `GetTag`、无 `Shader.Find` |
+| 静态遍历 | 静态目标与地形块按 XZ 进入 [SpatialGrid](src/NOVISR/Rendering/SpatialGrid.cs)，每帧先用主相机视锥（并按配置距离）查询单元，视锥外整格跳过，不进入逐项遍历；调试 `MaskAll` 才整表遍历 |
+| 静止单位组 | `Building` / `Scenery` 组进入单位组网格，同样先按视锥/建筑距离粗筛；动态单位仍逐组做视锥测试，组内部件只有整组可见时才处理 |
+| 静态矩阵 | 扫描期缓存矩阵与包围球中心；只有与地图原点共享根的目标按浮动原点偏移修正，静止单位同样缓存 |
+| 增量刷新 | release 不重建诊断用的扁平单位列表；单位组列表仅在成员变化时重建；LOD 缓存不再按 4Hz 清空；建筑机场归属短时缓存 |
+| 场景扫描 | 建筑/容器/机场扫描使用不同周期并错峰；座舱全局 `Cockpit`/`UnitPart`/`Renderer` 扫描缓存，每 10s 错峰刷新 |
 | GPU | 深度 + 类别由同一次 MRT 绘制写入（R32F + R8），无独立 mask 实体 pass；mask 单通道 R8 一次清屏 |
+| 距离 | `TerrainMaxDistance` 可裁地形网格；`PropMaxDistance`/`BuildingMaxDistance`/`UnitMaxDistance` 裁各自类别；距离之外不再提交 CPU 遍历 |
 | 分辨率 | 全分辨率（跟随 `cameraTargetDescriptor`，与 render scale 一致） |
 | 透明 | 不写深度、不进 mask，不产生额外 pass |
 

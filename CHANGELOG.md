@@ -3,6 +3,27 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 1.0.5(51) — 2026-12-15
+
+### Performance
+- **在逐项目标遍历之前按主相机视锥预剔除**：`FrameBatcher` 为静态道具/建筑、地形块和静止单位组分别维护空间网格（[SpatialGrid](src/NOVISR/Rendering/SpatialGrid.cs)）。每帧先用主相机的六个视锥平面查询网格单元：单元包围盒与视锥不相交时，整格目标不进入后续遍历，也就不会触发逐项的 active/enabled、LOD、距离与打包矩阵处理。
+  - 网格单元包围盒取该格内所有目标包围球（含与逐项测试一致的 1.1× 视锥填充 / 单位组 1.15×+2 m 填充）的并集，粗筛只会多保留、不会误删逐项测试本应保留的目标。
+  - 浮动原点偏移会同步到查询用的视锥平面；不与地图原点共享根的少量移动/特殊目标仍走逐项测试的兜底列表。
+  - 静止单位组网格在以 `UnitGroupVersion` 标记的成员变化时重建；动态单位（飞机/车辆/舰船/导弹/容器）仍逐组做视锥测试。
+- 1.0.5(50) 中的其他性能修复与 `TerrainMaxDistance` 保持不变。
+
+## 1.0.5(50) — 2026-12-15
+
+### Performance
+- **降低常态 CPU 开销与周期性尖峰**：
+  - [FrameBatcher](src/NOVISR/Rendering/FrameBatcher.cs) 新增静态目标空间网格（[SpatialGrid](src/NOVISR/Rendering/SpatialGrid.cs)）。`PropMaxDistance` / `BuildingMaxDistance` 调低时，不再逐帧遍历整张地图的所有静态目标，CPU 裁剪开销随距离设置一起下降。
+  - 静态地图目标（含地形、地形外静态道具/建筑）与静止单位（`Building` / `Scenery`）缓存扫描期矩阵与包围球中心，避免逐帧 `Transform.localToWorldMatrix` / `TransformPoint` 原生调用；浮动原点偏移仍按帧修正。
+  - [TargetRegistry](src/NOVISR/Targets/TargetRegistry.cs) 的 4 Hz 刷新：release 版不再重建仅用于诊断的扁平 `_units` / `_unitRegistered` 列表；`_unitGroupList` 仅在成员变化时重建；不再每 0.25 s 清空 LOD 缓存；`SetCategory` 类别未变时直接返回；建筑所属机场使用短时缓存，避免每个刷新周期重复层级扫描。
+  - 场景级 `FindObjectsOfType` 扫描降频并错峰：[TargetRegistry](src/NOVISR/Targets/TargetRegistry.cs) 建筑每 10 s、容器每 15 s、机场每 5 s；座舱模式下的 `Cockpit` / `UnitPart` / `Renderer` 全局扫描缓存后每 10 s 错峰刷新（原先每 0.5 s 连续三次全场景扫描），并缓存座舱材质数组，消除逐帧 `sharedMaterials` 分配。
+- **让距离性能选项真正影响帧率**：
+  - 新增 `6. Performance / TerrainMaxDistance`（默认 `0` = 不限制）。此前 `PropMaxDistance` / `BuildingMaxDistance` / `UnitMaxDistance` 都不影响地形，地形成为剩余的最大固定网格开销；现在可按距离裁掉远处地形。
+  - 掩码/深度在不需要 Hi-Z 时仅清屏并绘制中心锥裁剪区域；没有中远景实例时跳过 Hi-Z 路径，避免无意义的清屏带宽与 compute 开销。
+
 ## 1.0.3(47) — 2026-12-09
 
 ### Fixed

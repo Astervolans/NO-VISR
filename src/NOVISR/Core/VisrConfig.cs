@@ -119,6 +119,7 @@ namespace NOVISR.Core
         // 6. Performance
         // ------------------------------------------------------------------
         internal readonly ConfigEntry<bool> HiZOcclusionCulling;
+        internal readonly ConfigEntry<float> TerrainMaxDistance;
         internal readonly ConfigEntry<float> PropMaxDistance;
         internal readonly ConfigEntry<float> BuildingMaxDistance;
         internal readonly ConfigEntry<float> MinDetailPixels;
@@ -230,6 +231,11 @@ namespace NOVISR.Core
             HiZOcclusionCulling = file.Bind("6. Performance", "HiZOcclusionCulling", true,
                 Desc("Use GPU Hi-Z occlusion culling to skip distant geometry hidden behind terrain and near buildings. " +
                      "Turn this off if distant objects pop or disappear.", 120));
+            TerrainMaxDistance = file.Bind("6. Performance", "TerrainMaxDistance", 0f,
+                Desc("Maximum distance (metres) for terrain tiles. 0 = unlimited. Terrain is the largest mesh pass; " +
+                     "lowering this removes distant terrain and creates a clear CPU/GPU saving, at the cost of hiding " +
+                     "the horizon beyond the limit.", 110,
+                    new AcceptableValueRange<float>(0f, 50000f)));
             PropMaxDistance = file.Bind("6. Performance", "PropMaxDistance", 30000f,
                 Desc("Maximum distance (metres) for non-airbase static props. 0 = unlimited (no distance cull).", 100,
                     new AcceptableValueRange<float>(0f, 50000f)));

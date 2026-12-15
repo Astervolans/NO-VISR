@@ -54,6 +54,7 @@
 ## 预期的性能影响
 
 - **开启 VISR 时**：受当前画面内单位数量与观察视角影响，FPS 可能出现 **5% – 30%** 的下降，在极端负载场景下可能有更大的性能下降；
+- **性能选项现在同时影响 CPU 遍历，而不只是减少 draw call**：静态道具/建筑、地形块与静止单位组会先经空间网格按主相机视锥和配置距离粗筛，视野外目标不再进入逐项遍历；静态矩阵已缓存，周期性场景/座舱扫描改为降频且错峰执行。新增的 **`TerrainMaxDistance`** 控制地形网格本身（调低后剩余的最大固定开销也会消失）；如果距离调得很近仍想看到明显帧率提升，请在 `6. Performance` 中一并调低它。
 - **作者测试场景实测参考**：
   - **测试硬件**：AMD Ryzen 9 7945HX with Radeon Graphics/ NVIDIA GeForce RTX 4060 Laptop GPU
   - **测试条件**：*Escalation* 任务、`2560×1440` 分辨率、关闭帧率限制（FPS Cap Off）、图形设置高（High）
@@ -101,7 +102,7 @@
 
 ---
 
-## 默认配置一览（`1.0.3(47)`）
+## 默认配置一览（`1.0.5(51)`）
 
 | 分组 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -120,10 +121,11 @@
 | `5. Effects` | `NoiseEnabled` / `Strength` | `false` / `1.0` | 夜视仪风格噪点与强度 |
 | | `CenterLimitEnabled` / `Angle` | `true` / `52.3` | 限制叠加在视野中心圆锥角度内（默认开启） |
 | | `CenterLimitCockpitOverlay` / `Opacity` | `true` / `0.23` | 座舱视角透视本机非玻璃部位叠加开关与不透明度 |
-| `6. Performance` | `HiZOcclusionCulling` | `false` | 可选 GPU Hi-Z 遮挡剔除（跳过被地形和近景遮挡的远景实例） |
+| `6. Performance` | `HiZOcclusionCulling` | `true` | GPU Hi-Z 遮挡剔除（跳过被地形和近景遮挡的远景实例） |
+| | `TerrainMaxDistance` | `0` | 地形最大绘制距离（米，`0 = 不限制`）；调低可去掉最大的地形网格开销 |
 | | `PropMaxDistance` / `BuildingMaxDistance` | `30000` / `30000` | 静态杂物 / 建筑与景物最大距离（米，`0 = 不限制`） |
-| | `MinDetailPixels` | `1.2` | 静态杂物 / 景物最小投影像素半径（`0 = 关闭`） |
-| | `UnitMaxDistance` / `UnitMinDetailPixels` | `0` / `0` | 活动单位最大距离与最小投影像素半径（默认关闭以保证目标稳定可见） |
+| | `MinDetailPixels` | `2.5` | 静态杂物 / 景物最小投影像素半径（`0 = 关闭`） |
+| | `UnitMaxDistance` / `UnitMinDetailPixels` | `40000` / `2.5` | 活动单位最大距离与最小投影像素半径 |
 | | `ExperimentalConeCulling` | `false` | 实验性 CPU 圆锥裁剪（近距离大物体可能闪烁） |
 
 

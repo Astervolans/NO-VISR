@@ -580,6 +580,11 @@ namespace NOVISR.Rendering
                     maskDebug,
                     collectCockpit,
                     useHiZ);
+
+                // No mid/far instances means the Hi-Z path has nothing to cull.
+                // Skipping it lets the mask/depth clears be limited to the cone too.
+                if (useHiZ && _batcher.IndirectBatchCount == 0)
+                    useHiZ = false;
 #if NOVISR_DEV
                 long t1 = maskDebug ? Stopwatch.GetTimestamp() : 0L;
 #endif
@@ -677,15 +682,22 @@ namespace NOVISR.Rendering
             bool useConeScissor,
             Rect coneScissor)
         {
-            // The clear must cover the whole target even when the draw is scissored:
-            // the Hi-Z pyramid consumes the full depth target, and stale near depth
-            // outside the cone could falsely occlude geometry that is visible in it.
+            // The composite only reads inside the center cone, so without Hi-Z the
+            // clears can be limited to that scissor too. With Hi-Z the pyramid still
+            // consumes the full depth target, so keep full-screen clears there.
+            bool scissorClears = useConeScissor && !useHiZ;
             cmd.SetRenderTarget(_targets.Depth.colorBuffer, _targets.Depth.depthBuffer);
-            cmd.DisableScissorRect();
+            if (scissorClears)
+                cmd.EnableScissorRect(coneScissor);
+            else
+                cmd.DisableScissorRect();
             cmd.ClearRenderTarget(true, true, new Color(FarSentinel, 0f, 0f, 1f));
 
             cmd.SetRenderTarget(_targets.Mask.colorBuffer);
-            cmd.DisableScissorRect();
+            if (scissorClears)
+                cmd.EnableScissorRect(coneScissor);
+            else
+                cmd.DisableScissorRect();
             cmd.ClearRenderTarget(false, true, Color.clear);
 
             _mrtColors[0] = _targets.Depth.colorBuffer;
