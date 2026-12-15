@@ -28,7 +28,9 @@ namespace NOVISR.Rendering
         private const float StaticLodCullSafetyFactor = 0.85f;
         private const float NearDistSq = 1500f * 1500f;
         private const float MidDistSq = 10000f * 10000f;
-        private const float CockpitExtraScanInterval = 0.5f;
+        private const float CockpitExtraScanInterval = 2.0f;
+        private const float CockpitGlobalScanInterval = 10.0f;
+        private const float StaticGridCellSize = 1024f;
 
         private static readonly FieldInfo AircraftCanopiesField =
             typeof(Aircraft).GetField("canopies", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
@@ -184,7 +186,25 @@ namespace NOVISR.Rendering
         private readonly List<CockpitExtraEntry> _cockpitExtraEntries = new List<CockpitExtraEntry>(64);
         private readonly HashSet<Renderer> _cockpitGlassRenderers = new HashSet<Renderer>();
         private readonly Dictionary<Renderer, int> _cockpitGroupRenderers = new Dictionary<Renderer, int>();
+        private readonly Dictionary<Renderer, Material[]> _cockpitGroupMaterials = new Dictionary<Renderer, Material[]>(64);
         private readonly HashSet<Renderer> _seenCockpitExtras = new HashSet<Renderer>();
+        private readonly List<Renderer> _cockpitLayerFilter = new List<Renderer>(64);
+        private Renderer[] _cockpitLayerRenderers;
+        private UnitPart[] _cockpitUnitParts;
+        private Cockpit[] _cockpitComponents;
+        private float _nextCockpitRendererScan;
+        private float _nextCockpitUnitPartScan;
+        private float _nextCockpitComponentScan;
+        private int _cachedCockpitSignature;
+        private readonly SpatialGrid<TargetEntry> _staticGrid = new SpatialGrid<TargetEntry>(StaticGridCellSize);
+        private readonly SpatialGrid<TargetEntry> _terrainGrid = new SpatialGrid<TargetEntry>(StaticGridCellSize);
+        private readonly SpatialGrid<UnitGroup> _unitGroupGrid = new SpatialGrid<UnitGroup>(StaticGridCellSize);
+        private readonly List<TargetEntry> _alwaysStatics = new List<TargetEntry>(256);
+        private readonly List<TargetEntry> _queryStatics = new List<TargetEntry>(2048);
+        private readonly List<UnitGroup> _alwaysUnitGroups = new List<UnitGroup>(512);
+        private readonly List<UnitGroup> _queryUnitGroups = new List<UnitGroup>(512);
+        private int _indexedStaticVersion = -1;
+        private int _indexedUnitGroupVersion = -1;
         private readonly Matrix4x4[] _instanceChunk = new Matrix4x4[InstanceLimit];
         private Unit _cachedCockpitExtraUnit;
         private float _nextCockpitExtraScan;
@@ -192,6 +212,7 @@ namespace NOVISR.Rendering
         private int _lastCockpitLogFrame = -300;
 
         private readonly Plane[] _frustumPlanes = new Plane[6];
+        private readonly Plane[] _scanFrustumPlanes = new Plane[6];
         private readonly HashSet<LodGroupInfo> _debugSeenLodGroups = new HashSet<LodGroupInfo>(256);
         private readonly string[] _lodPartialExamples = new string[3];
 
@@ -213,8 +234,11 @@ namespace NOVISR.Rendering
         private float _minDetailPxSq;
         private float _unitMinDetailPxSq;
         private float _propMaxDistSq;
+        private float _propMaxDist;
         private float _buildingMaxDist;
         private float _buildingMaxDistSq;
+        private float _terrainMaxDist;
+        private float _terrainMaxDistSq;
         private float _unitMaxDist;
         private float _unitMaxDistSq;
         private bool _useCone;
@@ -318,7 +342,25 @@ namespace NOVISR.Rendering
             _cockpitExtraEntries.Clear();
             _cockpitGlassRenderers.Clear();
             _cockpitGroupRenderers.Clear();
+            _cockpitGroupMaterials.Clear();
             _seenCockpitExtras.Clear();
+            _cockpitLayerFilter.Clear();
+            _cockpitLayerRenderers = null;
+            _cockpitUnitParts = null;
+            _cockpitComponents = null;
+            _nextCockpitRendererScan = 0f;
+            _nextCockpitUnitPartScan = 0f;
+            _nextCockpitComponentScan = 0f;
+            _cachedCockpitSignature = 0;
+            _staticGrid.Clear();
+            _terrainGrid.Clear();
+            _unitGroupGrid.Clear();
+            _alwaysStatics.Clear();
+            _queryStatics.Clear();
+            _alwaysUnitGroups.Clear();
+            _queryUnitGroups.Clear();
+            _indexedStaticVersion = -1;
+            _indexedUnitGroupVersion = -1;
             _cachedCockpitExtraUnit = null;
             _nextCockpitExtraScan = 0f;
             _lastLoggedCockpitUnit = null;
@@ -418,10 +460,14 @@ namespace NOVISR.Rendering
             float unitMinPx = Mathf.Max(0f, config.UnitMinDetailPixels.Value);
             _unitMinDetailPxSq = unitMinPx * unitMinPx;
             float propMax = config.PropMaxDistance.Value;
+            _propMaxDist = propMax > 1f ? propMax : 0f;
             _propMaxDistSq = propMax > 1f ? propMax * propMax : 0f;
             float buildingMax = config.BuildingMaxDistance.Value;
             _buildingMaxDist = buildingMax > 1f ? buildingMax : 0f;
             _buildingMaxDistSq = _buildingMaxDist * _buildingMaxDist;
+            float terrainMax = config.TerrainMaxDistance.Value;
+            _terrainMaxDist = terrainMax > 1f ? terrainMax : 0f;
+            _terrainMaxDistSq = _terrainMaxDist * _terrainMaxDist;
             float unitMax = config.UnitMaxDistance.Value;
             _unitMaxDist = unitMax > 1f ? unitMax : 0f;
             _unitMaxDistSq = _unitMaxDist * _unitMaxDist;
@@ -454,9 +500,29 @@ namespace NOVISR.Rendering
             }
 
             GeometryUtility.CalculateFrustumPlanes(camera, _frustumPlanes);
+            if (_hasOriginDelta)
+            {
+                // Static grid entries are stored in scan (pre-floating-origin) space.
+                // Shift each world-space frustum plane to that same space so the grid
+                // query can pre-cull cells without touching their entries.
+                for (int i = 0; i < _scanFrustumPlanes.Length; i++)
+                {
+                    Plane plane = _frustumPlanes[i];
+                    _scanFrustumPlanes[i] = new Plane(
+                        plane.normal,
+                        plane.distance + Vector3.Dot(plane.normal, _originDelta));
+                }
+            }
+            else
+            {
+                for (int i = 0; i < _scanFrustumPlanes.Length; i++)
+                    _scanFrustumPlanes[i] = _frustumPlanes[i];
+            }
 
-            AddStaticEntries(registry.Statics);
-            AddUnitGroups(registry.UnitGroups, registry.Classifier);
+            EnsureStaticIndex(registry);
+            EnsureUnitGroupIndex(registry);
+            AddStaticEntries(registry);
+            AddUnitGroups(registry, registry.Classifier);
         }
 
         private static void ClearActiveBatches(List<Batch> batches)
@@ -527,121 +593,238 @@ namespace NOVISR.Rendering
             return distSq > 1f && (radius * radius * _projScaleSq) < (distSq * minPxSq);
         }
 
-        private void AddStaticEntries(IReadOnlyList<TargetEntry> entries)
+        private void EnsureStaticIndex(TargetRegistry registry)
         {
+            if (_indexedStaticVersion == registry.StaticVersion)
+                return;
+
+            _staticGrid.Clear();
+            _terrainGrid.Clear();
+            _alwaysStatics.Clear();
+
+            IReadOnlyList<TargetEntry> entries = registry.Statics;
             for (int i = 0; i < entries.Count; i++)
             {
                 TargetEntry entry = entries[i];
                 if (entry == null)
                     continue;
 
-                _entryCount++;
-                if (!IsStaticVisible(entry, out float distSq))
-                    continue;
-
-                SubmitEntry(entry, isUnit: false, distSq);
+                if (!entry.HasStaticCenter || !entry.SharesMapOrigin || entry.BoundingRadius <= 0.0001f)
+                {
+                    // Moving/unknown-origin entries stay in a small always-scanned list
+                    // rather than polluting the fixed scan-space grids.
+                    _alwaysStatics.Add(entry);
+                }
+                else if (entry.IsTerrainSurface)
+                {
+                    // Match StaticFrustumTest's 10% frustum padding so grid pre-culling
+                    // never drops a tile the per-entry test would still have kept.
+                    _terrainGrid.Add(entry.StaticCenter, entry.BoundingRadius * 1.1f, entry);
+                }
+                else
+                {
+                    _staticGrid.Add(entry.StaticCenter, entry.BoundingRadius * 1.1f, entry);
+                }
             }
+
+            _indexedStaticVersion = registry.StaticVersion;
         }
 
-        private void AddUnitGroups(IReadOnlyList<UnitGroup> groups, SolidClassifier classifier)
+        private void AddStaticEntries(TargetRegistry registry)
         {
-            for (int g = 0; g < groups.Count; g++)
+            // A debug view that ignores culling must visit every registered static
+            // entry (the spatial grids only contain scan-space entries).
+            if (_ignoreUnityVisibility)
             {
-                UnitGroup group = groups[g];
-                if (group == null || group.Entries == null || group.Entries.Length == 0)
+                AddStaticList(registry.Statics);
+                return;
+            }
+
+            Vector3 scanCamera = _hasOriginDelta ? _cameraPos - _originDelta : _cameraPos;
+
+            // Terrain is the large backdrop; the grid query culls entire off-screen
+            // cells, so tiles behind the camera never enter the per-entry loop.
+            _terrainGrid.QueryFrustum(_scanFrustumPlanes, scanCamera, _terrainMaxDist, _queryStatics);
+            for (int i = 0; i < _queryStatics.Count; i++)
+                AddStaticEntry(_queryStatics[i]);
+
+            float queryRadius = _propMaxDist > 0f && _buildingMaxDist > 0f
+                ? Mathf.Max(_propMaxDist, _buildingMaxDist)
+                : 0f;
+            _staticGrid.QueryFrustum(_scanFrustumPlanes, scanCamera, queryRadius, _queryStatics);
+            for (int i = 0; i < _queryStatics.Count; i++)
+                AddStaticEntry(_queryStatics[i]);
+
+            for (int i = 0; i < _alwaysStatics.Count; i++)
+                AddStaticEntry(_alwaysStatics[i]);
+        }
+
+        private void AddStaticList(IReadOnlyList<TargetEntry> entries)
+        {
+            for (int i = 0; i < entries.Count; i++)
+                AddStaticEntry(entries[i]);
+        }
+
+        private void AddStaticEntry(TargetEntry entry)
+        {
+            if (entry == null)
+                return;
+
+            _entryCount++;
+            if (!IsStaticVisible(entry, out float distSq))
+                return;
+
+            SubmitEntry(entry, isUnit: false, distSq);
+        }
+
+        private void EnsureUnitGroupIndex(TargetRegistry registry)
+        {
+            if (_indexedUnitGroupVersion == registry.UnitGroupVersion)
+                return;
+
+            _unitGroupGrid.Clear();
+            _alwaysUnitGroups.Clear();
+
+            IReadOnlyList<UnitGroup> groups = registry.UnitGroups;
+            for (int i = 0; i < groups.Count; i++)
+            {
+                UnitGroup group = groups[i];
+                if (group == null)
                     continue;
 
-                if (_cockpitUnit != null && group.Unit == _cockpitUnit)
+                if (group.IsStaticUnit && group.SharesMapOrigin && group.BoundRadius > 0.0001f)
+                {
+                    // Same padding as the per-group SphereInFrustum test.
+                    float frustumRadius = Mathf.Max(group.BoundRadius * 1.15f, group.BoundRadius + 2f);
+                    _unitGroupGrid.Add(group.StaticPosition, frustumRadius, group);
+                }
+                else
+                    _alwaysUnitGroups.Add(group);
+            }
+
+            _indexedUnitGroupVersion = registry.UnitGroupVersion;
+        }
+
+        private void AddUnitGroups(TargetRegistry registry, SolidClassifier classifier)
+        {
+            IReadOnlyList<UnitGroup> groups = registry.UnitGroups;
+            if (_ignoreUnityVisibility)
+            {
+                for (int g = 0; g < groups.Count; g++)
+                    AddUnitGroup(groups[g], classifier);
+                return;
+            }
+
+            // Dynamic units (and static units not sharing the map origin) are few and
+            // still get the per-group frustum/distance test. Stationary map buildings
+            // and scenery are pre-filtered by the grid before their entries are touched.
+            for (int g = 0; g < _alwaysUnitGroups.Count; g++)
+                AddUnitGroup(_alwaysUnitGroups[g], classifier);
+
+            Vector3 scanCamera = _hasOriginDelta ? _cameraPos - _originDelta : _cameraPos;
+            _unitGroupGrid.QueryFrustum(_scanFrustumPlanes, scanCamera, _buildingMaxDist, _queryUnitGroups);
+            for (int g = 0; g < _queryUnitGroups.Count; g++)
+                AddUnitGroup(_queryUnitGroups[g], classifier);
+        }
+
+        private void AddUnitGroup(UnitGroup group, SolidClassifier classifier)
+        {
+            if (group == null || group.Entries == null || group.Entries.Length == 0)
+                return;
+
+            if (_cockpitUnit != null && group.Unit == _cockpitUnit)
+            {
+                _entryCount += group.Entries.Length;
+                _skipCockpit += group.Entries.Length;
+                if (_collectCockpitUnit)
+                    AddCockpitUnitEntries(group, classifier);
+                return;
+            }
+
+            float distSq = 0f;
+            if (!_ignoreUnityVisibility)
+            {
+                Vector3 center;
+                if (group.IsStaticUnit && group.SharesMapOrigin)
+                    center = _hasOriginDelta ? group.StaticPosition + _originDelta : group.StaticPosition;
+                else if (group.Transform != null)
+                    center = group.Transform.position;
+                else
+                    center = Vector3.zero;
+
+                distSq = (center - _cameraPos).sqrMagnitude;
+
+                if (group.IsStaticUnit && _buildingMaxDistSq > 0f && distSq > _buildingMaxDistSq)
+                {
+                    float maxR = _buildingMaxDist + group.BoundRadius;
+                    if (distSq > maxR * maxR)
+                    {
+                        _entryCount += group.Entries.Length;
+                        _skipDistance += group.Entries.Length;
+                        return;
+                    }
+                }
+                else if (!group.IsStaticUnit && _unitMaxDistSq > 0f && distSq > _unitMaxDistSq)
+                {
+                    float maxR = _unitMaxDist + group.BoundRadius;
+                    if (distSq > maxR * maxR)
+                    {
+                        _entryCount += group.Entries.Length;
+                        _skipDistance += group.Entries.Length;
+                        return;
+                    }
+                }
+
+                float unitSubpixelSq = group.CanSubpixelCull ? _minDetailPxSq : _unitMinDetailPxSq;
+                if (unitSubpixelSq > 0f && IsSubpixel(distSq, group.BoundRadius, unitSubpixelSq))
                 {
                     _entryCount += group.Entries.Length;
-                    _skipCockpit += group.Entries.Length;
-                    if (_collectCockpitUnit)
-                        AddCockpitUnitEntries(group, classifier);
+                    _skipSmallUnit += group.Entries.Length;
+                    return;
+                }
+
+                float frustumRadius = Mathf.Max(group.BoundRadius * 1.15f, group.BoundRadius + 2f);
+                if (!SphereInFrustum(center, frustumRadius))
+                {
+                    _entryCount += group.Entries.Length;
+                    _skipFrustum += group.Entries.Length;
+                    return;
+                }
+
+                if (!SphereInCone(center, group.BoundRadius))
+                {
+                    _entryCount += group.Entries.Length;
+                    _skipCone += group.Entries.Length;
+                    return;
+                }
+            }
+
+            TargetEntry[] entries = group.Entries;
+            for (int i = 0; i < entries.Length; i++)
+            {
+                TargetEntry entry = entries[i];
+                if (entry == null)
                     continue;
-                }
 
-                float distSq = 0f;
-                if (!_ignoreUnityVisibility)
-                {
-                    Vector3 center;
-                    if (group.IsStaticUnit && group.SharesMapOrigin)
-                        center = _hasOriginDelta ? group.StaticPosition + _originDelta : group.StaticPosition;
-                    else if (group.Transform != null)
-                        center = group.Transform.position;
-                    else
-                        center = Vector3.zero;
+                _entryCount++;
+                if (!IsUnitEntryVisible(entry))
+                    continue;
 
-                    distSq = (center - _cameraPos).sqrMagnitude;
-
-                    if (group.IsStaticUnit && _buildingMaxDistSq > 0f && distSq > _buildingMaxDistSq)
-                    {
-                        float maxR = _buildingMaxDist + group.BoundRadius;
-                        if (distSq > maxR * maxR)
-                        {
-                            _entryCount += group.Entries.Length;
-                            _skipDistance += group.Entries.Length;
-                            continue;
-                        }
-                    }
-                    else if (!group.IsStaticUnit && _unitMaxDistSq > 0f && distSq > _unitMaxDistSq)
-                    {
-                        float maxR = _unitMaxDist + group.BoundRadius;
-                        if (distSq > maxR * maxR)
-                        {
-                            _entryCount += group.Entries.Length;
-                            _skipDistance += group.Entries.Length;
-                            continue;
-                        }
-                    }
-
-                    float unitSubpixelSq = group.CanSubpixelCull ? _minDetailPxSq : _unitMinDetailPxSq;
-                    if (unitSubpixelSq > 0f && IsSubpixel(distSq, group.BoundRadius, unitSubpixelSq))
-                    {
-                        _entryCount += group.Entries.Length;
-                        _skipSmallUnit += group.Entries.Length;
-                        continue;
-                    }
-
-                    float frustumRadius = Mathf.Max(group.BoundRadius * 1.15f, group.BoundRadius + 2f);
-                    if (!SphereInFrustum(center, frustumRadius))
-                    {
-                        _entryCount += group.Entries.Length;
-                        _skipFrustum += group.Entries.Length;
-                        continue;
-                    }
-
-                    if (!SphereInCone(center, group.BoundRadius))
-                    {
-                        _entryCount += group.Entries.Length;
-                        _skipCone += group.Entries.Length;
-                        continue;
-                    }
-                }
-
-                TargetEntry[] entries = group.Entries;
-                for (int i = 0; i < entries.Length; i++)
-                {
-                    TargetEntry entry = entries[i];
-                    if (entry == null)
-                        continue;
-
-                    _entryCount++;
-                    if (!IsUnitEntryVisible(entry))
-                        continue;
-
-                    SubmitEntry(entry, isUnit: true, distSq);
-                }
+                SubmitEntry(entry, isUnit: true, distSq);
             }
         }
 
         private void AddCockpitUnitEntries(UnitGroup group, SolidClassifier classifier)
         {
             float now = Time.unscaledTime;
-            if (_cachedCockpitExtraUnit != group.Unit || now >= _nextCockpitExtraScan)
+            if (_cachedCockpitExtraUnit != group.Unit ||
+                _cachedCockpitSignature != group.Signature ||
+                now >= _nextCockpitExtraScan)
             {
                 _cachedCockpitExtraUnit = group.Unit;
+                _cachedCockpitSignature = group.Signature;
                 _nextCockpitExtraScan = now + CockpitExtraScanInterval;
-                RefreshCockpitCache(group, classifier);
+                RefreshCockpitCache(group, classifier, now);
             }
 
             TargetEntry[] entries = group.Entries;
@@ -657,7 +840,9 @@ namespace NOVISR.Rendering
                 if (IsDegenerateMatrix(matrix))
                     continue;
 
-                Material[] materials = entry.Renderer != null ? entry.Renderer.sharedMaterials : null;
+                Material[] materials = null;
+                if (entry.Renderer != null)
+                    _cockpitGroupMaterials.TryGetValue(entry.Renderer, out materials);
                 bool isCockpitLayer = entry.LayerBit == (1 << (PhysicsLayers.Cockpit & 31));
                 bool isOverlayShared = !isCockpitLayer &&
                     entry.LayerBit == (1 << (PhysicsLayers.CockpitAndExternal & 31)) &&
@@ -722,18 +907,23 @@ namespace NOVISR.Rendering
             }
         }
 
-        private void RefreshCockpitCache(UnitGroup group, SolidClassifier classifier)
+        private void RefreshCockpitCache(UnitGroup group, SolidClassifier classifier, float now)
         {
             _cockpitGlassRenderers.Clear();
             _cockpitGroupRenderers.Clear();
             _cockpitExtraEntries.Clear();
             _seenCockpitExtras.Clear();
+            _cockpitGroupMaterials.Clear();
 
             for (int i = 0; i < group.Entries.Length; i++)
             {
                 TargetEntry entry = group.Entries[i];
                 if (entry != null && entry.Renderer != null)
+                {
                     _cockpitGroupRenderers[entry.Renderer] = entry.Parts != null ? entry.Parts.Length : 0;
+                    if (!_cockpitGroupMaterials.ContainsKey(entry.Renderer))
+                        _cockpitGroupMaterials[entry.Renderer] = entry.Renderer.sharedMaterials;
+                }
             }
 
             Unit unit = group.Unit;
@@ -818,7 +1008,7 @@ namespace NOVISR.Rendering
 
             try
             {
-                Cockpit[] cockpits = UnityEngine.Object.FindObjectsOfType<Cockpit>(true);
+                Cockpit[] cockpits = GetCockpitComponents(now);
                 for (int i = 0; i < cockpits.Length; i++)
                 {
                     Cockpit cockpit = cockpits[i];
@@ -844,7 +1034,7 @@ namespace NOVISR.Rendering
                 // still carry parentUnit == unit even when GetComponentInParent<Unit>() is null.
                 if (unit != null)
                 {
-                    UnitPart[] allParts = UnityEngine.Object.FindObjectsOfType<UnitPart>(true);
+                    UnitPart[] allParts = GetCockpitUnitParts(now);
                     for (int i = 0; i < allParts.Length; i++)
                     {
                         UnitPart part = allParts[i];
@@ -856,7 +1046,7 @@ namespace NOVISR.Rendering
                         ? unit.cockpitViewPoint.position
                         : (group.Transform != null ? group.Transform.position : _cameraPos);
 
-                    Renderer[] allRenderers = UnityEngine.Object.FindObjectsOfType<Renderer>(true);
+                    Renderer[] allRenderers = GetCockpitLayerRenderers(now);
                     for (int i = 0; i < allRenderers.Length; i++)
                     {
                         Renderer r = allRenderers[i];
@@ -864,11 +1054,6 @@ namespace NOVISR.Rendering
                             continue;
 
                         int layer = r.gameObject.layer;
-                        if (layer != PhysicsLayers.Cockpit && layer != PhysicsLayers.CockpitAndExternal)
-                            continue;
-
-                        if (r.GetComponentInParent<CameraStateManager>() != null)
-                            continue;
 
                         Unit owner = r.GetComponentInParent<Unit>();
                         if (owner != null && owner != unit)
@@ -905,6 +1090,65 @@ namespace NOVISR.Rendering
                     _cockpitGlassRenderers.Count,
                     FormatCockpitExtraSample()));
             }
+        }
+
+        /// <summary>
+        /// Scene-wide searches (Cockpit / UnitPart / Renderer) are expensive and were
+        /// previously repeated every 0.5 s, creating a regular CPU/GC spike. Cache the
+        /// results and refresh them on staggered low-frequency timers instead. Objects
+        /// created between refreshes are picked up within a few seconds; the player's
+        /// own hierarchy is still re-scanned every CockpitExtraScanInterval.
+        /// </summary>
+        private Cockpit[] GetCockpitComponents(float now)
+        {
+            if (_cockpitComponents == null || now >= _nextCockpitComponentScan)
+            {
+                _cockpitComponents = UnityEngine.Object.FindObjectsOfType<Cockpit>(true);
+                _nextCockpitComponentScan = now + CockpitGlobalScanInterval;
+            }
+
+            return _cockpitComponents;
+        }
+
+        private UnitPart[] GetCockpitUnitParts(float now)
+        {
+            if (_cockpitUnitParts == null || now >= _nextCockpitUnitPartScan)
+            {
+                _cockpitUnitParts = UnityEngine.Object.FindObjectsOfType<UnitPart>(true);
+                _nextCockpitUnitPartScan = now + CockpitGlobalScanInterval + 1.5f;
+            }
+
+            return _cockpitUnitParts;
+        }
+
+        private Renderer[] GetCockpitLayerRenderers(float now)
+        {
+            if (_cockpitLayerRenderers == null || now >= _nextCockpitRendererScan)
+            {
+                Renderer[] all = UnityEngine.Object.FindObjectsOfType<Renderer>(true);
+                _cockpitLayerFilter.Clear();
+                for (int i = 0; i < all.Length; i++)
+                {
+                    Renderer r = all[i];
+                    if (r == null || (!(r is MeshRenderer) && !(r is SkinnedMeshRenderer)))
+                        continue;
+
+                    int layer = r.gameObject.layer;
+                    if (layer != PhysicsLayers.Cockpit && layer != PhysicsLayers.CockpitAndExternal)
+                        continue;
+
+                    if (r.GetComponentInParent<CameraStateManager>() != null)
+                        continue;
+
+                    _cockpitLayerFilter.Add(r);
+                }
+
+                _cockpitLayerRenderers = _cockpitLayerFilter.ToArray();
+                // Offset from the other global scans so they never land in one frame.
+                _nextCockpitRendererScan = now + CockpitGlobalScanInterval + 3.0f;
+            }
+
+            return _cockpitLayerRenderers;
         }
 
         private void CollectCockpitExtraHierarchy(Transform root, SolidClassifier classifier)
@@ -1064,7 +1308,7 @@ namespace NOVISR.Rendering
         private void SubmitEntry(TargetEntry entry, bool isUnit, float distSq)
         {
             Matrix4x4 matrix;
-            if (!isUnit && entry.HasStaticMatrix && entry.SharesMapOrigin)
+            if (entry.HasStaticMatrix && entry.SharesMapOrigin)
             {
                 matrix = entry.StaticMatrix;
                 if (_hasOriginDelta)
@@ -1166,7 +1410,19 @@ namespace NOVISR.Rendering
 
                 distSq = (worldCenter - _cameraPos).sqrMagnitude;
 
-                if (entry.Category == VisrCategory.Static)
+                if (entry.IsTerrainSurface)
+                {
+                    if (_terrainMaxDistSq > 0f)
+                    {
+                        float maxR = _terrainMaxDist + radius;
+                        if (distSq > maxR * maxR)
+                        {
+                            _skipDistance++;
+                            return false;
+                        }
+                    }
+                }
+                else if (entry.Category == VisrCategory.Static)
                 {
                     if (_propMaxDistSq > 0f && distSq > _propMaxDistSq)
                     {

@@ -136,6 +136,39 @@ namespace NOVISR.Targets
             }
         }
 
+        /// <summary>
+        /// Resolves the airbase a building stands on. Kept separate from Resolve so
+        /// TargetRegistry can cache the expensive hierarchy/airbase scan.
+        /// </summary>
+        internal static Airbase FindBuildingAirbase(Building building, IReadOnlyList<Airbase> airbases)
+        {
+            if (building == null)
+                return null;
+
+            try
+            {
+                Airbase airbase = building.GetAirbase();
+                if (airbase == null)
+                    airbase = building.MapAirbase;
+                if (airbase == null)
+                    airbase = building.GetComponentInParent<Airbase>();
+                if (airbase == null)
+                {
+                    Hangar hangar = building.GetComponentInParent<Hangar>();
+                    if (hangar != null)
+                        airbase = hangar.parentAirbase;
+                }
+                if (airbase == null)
+                    airbase = FindOwningAirbase(building, airbases);
+
+                return airbase;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         internal static VisrCategory ResolveHQ(
             FactionHQ hq,
             Faction localFaction,

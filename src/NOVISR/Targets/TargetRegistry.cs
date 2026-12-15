@@ -19,6 +19,7 @@ namespace NOVISR.Targets
         internal bool CanSubpixelCull;
         internal Vector3 StaticPosition;
         internal bool SharesMapOrigin;
+        internal VisrCategory Category;
         internal TargetEntry[] Entries;
         internal int Signature;
     }
@@ -38,7 +39,16 @@ namespace NOVISR.Targets
     {
         internal const float UnitRefreshInterval = 0.25f;
         private const float HiddenUnitScanInterval = 5.0f;
+        private const float BuildingScanInterval = 10.0f;
+        private const float ContainerScanInterval = 10.0f;
+        private const float BuildingAirbaseCacheLifetime = 5.0f;
         private const float PostLoadVerifyDelay = 2.5f;
+
+        private struct BuildingAirbaseCache
+        {
+            internal Airbase Airbase;
+            internal float NextResolve;
+        }
 
         private readonly SolidClassifier _classifier = new SolidClassifier();
 
@@ -51,6 +61,10 @@ namespace NOVISR.Targets
         private readonly HashSet<Unit> _seenUnits = new HashSet<Unit>();
         private readonly List<Unit> _removeUnits = new List<Unit>(32);
         private readonly List<Unit> _extraUnits = new List<Unit>(128);
+        private readonly List<Unit> _cachedBuildings = new List<Unit>(256);
+        private readonly List<Unit> _cachedContainers = new List<Unit>(128);
+        private readonly Dictionary<Building, BuildingAirbaseCache> _buildingAirbaseCache =
+            new Dictionary<Building, BuildingAirbaseCache>(256);
         private readonly List<Airbase> _airbases = new List<Airbase>(32);
         private readonly List<AirbaseStructure> _airbaseStructures = new List<AirbaseStructure>(256);
         private readonly HashSet<Renderer> _rendererSet = new HashSet<Renderer>();
@@ -67,6 +81,8 @@ namespace NOVISR.Targets
         private FactionHQ _localHq;
         private float _nextUnitRefresh;
         private float _nextHiddenUnitScan;
+        private float _nextBuildingScan;
+        private float _nextContainerScan;
         private float _nextTerrainRetry;
         private float _postLoadVerifyAt = -1f;
         private int _lastSceneRendererCount;
@@ -76,12 +92,17 @@ namespace NOVISR.Targets
         private Vector3 _originAnchorPos;
         private bool _sceneryScanned;
         private readonly List<Unit> _cachedScenery = new List<Unit>(256);
+        private int _staticVersion;
+        private int _unitGroupVersion;
+        private bool _unitGroupListDirty = true;
 
         internal WaterSource Water { get; } = new WaterSource();
         internal SolidClassifier Classifier => _classifier;
 
         internal Transform OriginAnchor => _originAnchor;
         internal Vector3 OriginAnchorPosition => _originAnchorPos;
+        internal int StaticVersion => _staticVersion;
+        internal int UnitGroupVersion => _unitGroupVersion;
 
         internal IReadOnlyList<TargetEntry> Statics => _statics;
         internal IReadOnlyList<TargetEntry> Units => _units;
@@ -810,7 +831,9 @@ namespace NOVISR.Targets
         internal int UnitCount => _units.Count;
         internal int UnitGroupCount => _unitGroups.Count;
 
-        internal bool HasAnyTargets => _statics.Count > 0 || _units.Count > 0;
+        // In release builds the flat _units list is not rebuilt every 0.25 s; the
+        // grouped registry is the authoritative target set.
+        internal bool HasAnyTargets => _statics.Count > 0 || _unitGroupList.Count > 0;
 
         internal TargetRegistry()
         {
@@ -1396,7 +1419,7 @@ namespace NOVISR.Targets
                     Vector3 absScale = new Vector3(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z));
                     boundingRadius = Vector3.Scale(meshBounds.extents, absScale).magnitude;
 
-                    if (ownerUnit == null && isTerrainSurface)
+                    if (ownerUnit == null)
                     {
                         hasStaticCenter = true;
                         staticCenter = tf.TransformPoint(localCenter);
@@ -1408,7 +1431,7 @@ namespace NOVISR.Targets
                 }
             }
 
-            if (useLiveBounds && ownerUnit == null && isTerrainSurface && renderer.enabled && renderer.gameObject.activeInHierarchy)
+            if (useLiveBounds && ownerUnit == null && renderer.enabled && renderer.gameObject.activeInHierarchy)
             {
                 Bounds b = renderer.bounds;
                 if (b.extents.sqrMagnitude > 0.0001f)
@@ -1421,7 +1444,10 @@ namespace NOVISR.Targets
             }
 
             Matrix4x4 staticMatrix = Matrix4x4.identity;
-            bool hasStaticMatrix = ownerUnit == null && isTerrainSurface;
+            // Static props/buildings never move relative to the map root, so their
+            // scan-space matrix and centre can be cached. FrameBatcher re-applies the
+            // floating-origin delta only for entries sharing the anchor root.
+            bool hasStaticMatrix = ownerUnit == null;
             if (hasStaticMatrix)
                 staticMatrix = tf.localToWorldMatrix;
 
@@ -1530,6 +1556,8 @@ namespace NOVISR.Targets
             _staticCount = 0;
             _originAnchor = null;
             _originAnchorPos = Vector3.zero;
+            // FrameBatcher uses this to invalidate its static spatial index.
+            _staticVersion++;
         }
 
         private void RefreshAirbases()
@@ -1637,6 +1665,8 @@ namespace NOVISR.Targets
         {
             _nextUnitRefresh = 0f;
             _nextHiddenUnitScan = 0f;
+            _nextBuildingScan = 0f;
+            _nextContainerScan = 0f;
             ResolveScene();
             RefreshUnits(Time.unscaledTime);
         }
@@ -1644,17 +1674,16 @@ namespace NOVISR.Targets
         private void RefreshUnits(float now)
         {
             MultiplayerGuard.EnsureUpdated();
-            _localFaction = FactionResolver.GetLocalFaction();
             _localHq = FactionResolver.GetLocalHQ();
+            _localFaction = _localHq != null ? _localHq.faction : null;
             _seenUnits.Clear();
-            _lodGroupCache.Clear();
 
             if (now >= _nextHiddenUnitScan)
             {
                 _nextHiddenUnitScan = now + HiddenUnitScanInterval;
                 RefreshAirbases();
-                RefreshExtraUnits();
             }
+            RefreshExtraUnits(now);
 
             for (int i = 0; i < _airbaseStructures.Count; i++)
             {
@@ -1687,7 +1716,6 @@ namespace NOVISR.Targets
 
             ProcessUnitList(allUnits);
             ProcessUnitList(_extraUnits);
-            _lodGroupCache.Clear();
 
             _removeUnits.Clear();
             foreach (KeyValuePair<Unit, UnitGroup> pair in _unitGroups)
@@ -1697,14 +1725,25 @@ namespace NOVISR.Targets
             }
 
             for (int i = 0; i < _removeUnits.Count; i++)
+            {
                 _unitGroups.Remove(_removeUnits[i]);
+                _unitGroupListDirty = true;
+            }
 
+            if (_unitGroupListDirty)
+            {
+                _unitGroupList.Clear();
+                foreach (UnitGroup group in _unitGroups.Values)
+                    _unitGroupList.Add(group);
+                _unitGroupListDirty = false;
+                _unitGroupVersion++;
+            }
+
+#if NOVISR_DEV
             _units.Clear();
             _unitRegistered.Clear();
-            _unitGroupList.Clear();
-            foreach (UnitGroup group in _unitGroups.Values)
+            foreach (UnitGroup group in _unitGroupList)
             {
-                _unitGroupList.Add(group);
                 for (int i = 0; i < group.Entries.Length; i++)
                 {
                     TargetEntry entry = group.Entries[i];
@@ -1715,6 +1754,7 @@ namespace NOVISR.Targets
                     }
                 }
             }
+#endif
         }
 
         private void ProcessUnitList(List<Unit> list)
@@ -1729,17 +1769,19 @@ namespace NOVISR.Targets
                     continue;
                 if (!_seenUnits.Add(unit))
                     continue;
-                if (!TryResolveCategory(unit, out VisrCategory category))
-                {
-                    // A unit that stops qualifying (dead, filtered out, or — in Limited
-                    // mode — no longer tracked by the local datalink) must drop its old
-                    // group immediately, otherwise the previous category keeps drawing it.
-                    _unitGroups.Remove(unit);
-                    continue;
-                }
 
                 if (_unitGroups.TryGetValue(unit, out UnitGroup group))
                 {
+                    if (!TryResolveCategory(unit, out VisrCategory category))
+                    {
+                        // A unit that stops qualifying (dead, filtered out, or — in Limited
+                        // mode — no longer tracked by the local datalink) must drop its old
+                        // group immediately, otherwise the previous category keeps drawing it.
+                        _unitGroups.Remove(unit);
+                        _unitGroupListDirty = true;
+                        continue;
+                    }
+
                     SetCategory(group, category);
 
                     int signature = ComputeUnitSignature(unit);
@@ -1751,24 +1793,36 @@ namespace NOVISR.Targets
                 }
                 else
                 {
+                    if (!TryResolveCategory(unit, out VisrCategory category))
+                        continue;
+
                     group = BuildUnitGroup(unit, category);
                     _unitGroups.Add(unit, group);
+                    _unitGroupListDirty = true;
                 }
             }
         }
 
-        private void RefreshExtraUnits()
+        private void RefreshExtraUnits(float now)
         {
-            _extraUnits.Clear();
-
+            bool changed = false;
             try
             {
                 // Buildings with hideOnMap=true and Scenery structures never enter UnitRegistry.allUnits.
-                Building[] buildings = UnityEngine.Object.FindObjectsOfType<Building>(true);
-                for (int i = 0; i < buildings.Length; i++)
+                if (now >= _nextBuildingScan)
                 {
-                    if (buildings[i] != null)
-                        _extraUnits.Add(buildings[i]);
+                    _nextBuildingScan = now + BuildingScanInterval;
+                    _cachedBuildings.Clear();
+                    Building[] buildings = UnityEngine.Object.FindObjectsOfType<Building>(true);
+                    for (int i = 0; i < buildings.Length; i++)
+                    {
+                        if (buildings[i] != null)
+                            _cachedBuildings.Add(buildings[i]);
+                    }
+                    // Drop cache entries for destroyed/modified buildings along with the
+                    // building rescan; live entries already expire after a few seconds.
+                    _buildingAirbaseCache.Clear();
+                    changed = true;
                 }
 
                 if (!_sceneryScanned)
@@ -1781,25 +1835,52 @@ namespace NOVISR.Targets
                         if (scenery[i] != null)
                             _cachedScenery.Add(scenery[i]);
                     }
+                    changed = true;
                 }
 
-                for (int i = 0; i < _cachedScenery.Count; i++)
+                if (now >= _nextContainerScan)
                 {
-                    Unit unit = _cachedScenery[i];
-                    if (unit != null)
-                        _extraUnits.Add(unit);
-                }
-
-                Container[] containers = UnityEngine.Object.FindObjectsOfType<Container>(true);
-                for (int i = 0; i < containers.Length; i++)
-                {
-                    if (containers[i] != null)
-                        _extraUnits.Add(containers[i]);
+                    // Offset from the building scan so the two scene-wide FindObjectsOfType
+                    // calls never land in the same frame.
+                    _nextContainerScan = now + ContainerScanInterval + 5.0f;
+                    _cachedContainers.Clear();
+                    Container[] containers = UnityEngine.Object.FindObjectsOfType<Container>(true);
+                    for (int i = 0; i < containers.Length; i++)
+                    {
+                        if (containers[i] != null)
+                            _cachedContainers.Add(containers[i]);
+                    }
+                    changed = true;
                 }
             }
             catch
             {
                 // Scene may be unloading.
+            }
+
+            if (!changed)
+                return;
+
+            _extraUnits.Clear();
+            for (int i = 0; i < _cachedBuildings.Count; i++)
+            {
+                Unit unit = _cachedBuildings[i];
+                if (unit != null)
+                    _extraUnits.Add(unit);
+            }
+
+            for (int i = 0; i < _cachedScenery.Count; i++)
+            {
+                Unit unit = _cachedScenery[i];
+                if (unit != null)
+                    _extraUnits.Add(unit);
+            }
+
+            for (int i = 0; i < _cachedContainers.Count; i++)
+            {
+                Unit unit = _cachedContainers[i];
+                if (unit != null)
+                    _extraUnits.Add(unit);
             }
         }
 
@@ -1807,6 +1888,12 @@ namespace NOVISR.Targets
         {
             if (unit == null || unit.disabled)
                 return false;
+
+            // Static map structures don't move and their renderers are filtered per
+            // entry in FrameBatcher. Skipping activeInHierarchy here removes a native
+            // call for every building/scenery on each 4 Hz refresh.
+            if (unit is Building || unit is Scenery)
+                return true;
 
             if (!unit.gameObject.activeInHierarchy)
                 return false;
@@ -1837,8 +1924,7 @@ namespace NOVISR.Targets
 
             if (unit is Building)
             {
-                category = FactionResolver.Resolve(unit, _localFaction, _airbases,
-                    VisrCategory.BuildingFriendly, VisrCategory.BuildingEnemy, VisrCategory.BuildingNeutral);
+                category = ResolveBuildingCategory((Building)unit);
 
                 // Limited mode only reveals a structure once the local datalink holds a
                 // live contact for it. Undetected enemy AND neutral buildings are hidden
@@ -1878,6 +1964,51 @@ namespace NOVISR.Targets
 
             category = VisrCategory.None;
             return false;
+        }
+
+        private VisrCategory ResolveBuildingCategory(Building building)
+        {
+            FactionHQ hq = null;
+            try
+            {
+                hq = building.NetworkHQ;
+            }
+            catch
+            {
+                hq = null;
+            }
+
+            if (hq == null)
+            {
+                Airbase airbase = GetCachedBuildingAirbase(building, Time.unscaledTime);
+                if (airbase != null)
+                    hq = airbase.CurrentHQ;
+                if (hq == null)
+                    hq = building.MapHQ;
+            }
+
+            return FactionResolver.ResolveHQ(hq, _localFaction,
+                VisrCategory.BuildingFriendly, VisrCategory.BuildingEnemy, VisrCategory.BuildingNeutral);
+        }
+
+        /// <summary>
+        /// Resolving a building's airbase walks its hierarchy and scans every airbase's
+        /// building list. That is far too expensive to repeat for hundreds of buildings
+        /// at 4 Hz, so cache the result and only re-resolve after a short interval.
+        /// </summary>
+        private Airbase GetCachedBuildingAirbase(Building building, float now)
+        {
+            if (_buildingAirbaseCache.TryGetValue(building, out BuildingAirbaseCache cache) &&
+                now < cache.NextResolve)
+                return cache.Airbase;
+
+            Airbase airbase = FactionResolver.FindBuildingAirbase(building, _airbases);
+            _buildingAirbaseCache[building] = new BuildingAirbaseCache
+            {
+                Airbase = airbase,
+                NextResolve = now + BuildingAirbaseCacheLifetime,
+            };
+            return airbase;
         }
 
         /// <summary>
@@ -1990,6 +2121,7 @@ namespace NOVISR.Targets
                 {
                     Unit = unit,
                     Entries = Array.Empty<TargetEntry>(),
+                    Category = category,
                     Signature = ComputeUnitSignature(unit),
                 };
             }
@@ -2064,6 +2196,28 @@ namespace NOVISR.Targets
                 }
             }
 
+            // Buildings and scenery are stationary map geometry. Cache their scan-space
+            // world matrices so FrameBatcher does not call Transform.localToWorldMatrix
+            // for every visible part on every frame (floating-origin offset is re-applied
+            // in SubmitEntry exactly like static props).
+            if (isStaticUnit && sharesMapOrigin)
+            {
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    TargetEntry e = entries[i];
+                    if (e.Transform == null)
+                        continue;
+
+                    Matrix4x4 matrix = e.Transform.localToWorldMatrix;
+                    matrix.m03 -= anchorDelta.x;
+                    matrix.m13 -= anchorDelta.y;
+                    matrix.m23 -= anchorDelta.z;
+                    e.StaticMatrix = matrix;
+                    e.HasStaticMatrix = true;
+                    e.SharesMapOrigin = true;
+                }
+            }
+
             return new UnitGroup
             {
                 Unit = unit,
@@ -2073,6 +2227,7 @@ namespace NOVISR.Targets
                 CanSubpixelCull = canSubpixelCull,
                 StaticPosition = staticPos,
                 SharesMapOrigin = sharesMapOrigin,
+                Category = category,
                 Entries = entries.ToArray(),
                 Signature = ComputeUnitSignature(unit),
             };
@@ -2087,6 +2242,7 @@ namespace NOVISR.Targets
             group.CanSubpixelCull = rebuilt.CanSubpixelCull;
             group.StaticPosition = rebuilt.StaticPosition;
             group.SharesMapOrigin = rebuilt.SharesMapOrigin;
+            group.Category = rebuilt.Category;
             group.Entries = rebuilt.Entries;
             group.Signature = rebuilt.Signature;
         }
@@ -2268,6 +2424,10 @@ namespace NOVISR.Targets
 
         private static void SetCategory(UnitGroup group, VisrCategory category)
         {
+            if (group.Category == category)
+                return;
+
+            group.Category = category;
             for (int i = 0; i < group.Entries.Length; i++)
                 group.Entries[i].Category = category;
         }
@@ -2279,9 +2439,19 @@ namespace NOVISR.Targets
             _units.Clear();
             _unitRegistered.Clear();
             _extraUnits.Clear();
+            _cachedBuildings.Clear();
+            _cachedScenery.Clear();
+            _cachedContainers.Clear();
+            _sceneryScanned = false;
+            _buildingAirbaseCache.Clear();
             _rendererSet.Clear();
             _rendererList.Clear();
             _lodGroupCache.Clear();
+            _nextHiddenUnitScan = 0f;
+            _nextBuildingScan = 0f;
+            _nextContainerScan = 0f;
+            _unitGroupListDirty = true;
+            _unitGroupVersion++;
         }
 
         internal void Dispose()

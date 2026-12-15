@@ -54,6 +54,7 @@
 ## Expected Performance Impact
 
 - **With VISR active**: Expect roughly a **5% – 30% FPS reduction** depending on unit count in view and camera angle, with potentially larger drops under extreme load.
+- **Performance options now scale CPU work, not just draw calls.** A spatial grid pre-culls static props/buildings, terrain tiles and stationary unit groups by the main-camera frustum and configured distance, so off-screen targets are never visited; static transforms are cached and the periodic scene/cockpit scans run on throttled timers. **`TerrainMaxDistance`** controls the terrain mesh pass itself, which is the largest remaining fixed cost; set it in `6. Performance` when you need a clearly measurable gain at very short distances.
 - **Author benchmark reference**:
   - **Hardware**: AMD Ryzen 9 7945HX with Radeon Graphics / NVIDIA GeForce RTX 4060 Laptop GPU
   - **Conditions**: *Escalation* mission, `2560×1440` resolution, FPS cap Off, High graphics settings
@@ -101,7 +102,7 @@ Releases before **1.0.3** shipped a shader bundle with Direct3D 11 programs only
 
 ---
 
-## Default Settings (`1.0.3(47)`)
+## Default Settings (`1.0.5(51)`)
 
 | Section | Setting | Default | Description |
 | --- | --- | --- | --- |
@@ -120,10 +121,11 @@ Releases before **1.0.3** shipped a shader bundle with Direct3D 11 programs only
 | `5. Effects` | `NoiseEnabled` / `Strength` | `false` / `1.0` | Night-vision style animated grain |
 | | `CenterLimitEnabled` / `Angle` | `true` / `52.3` | Constrain VISR to a center view cone (default on) |
 | | `CenterLimitCockpitOverlay` / `Opacity` | `true` / `0.23` | F-35 cockpit see-through toggle & opacity over non-glass parts |
-| `6. Performance` | `HiZOcclusionCulling` | `false` | Optional GPU Hi-Z occlusion culling for distant geometry |
+| `6. Performance` | `HiZOcclusionCulling` | `true` | GPU Hi-Z occlusion culling for distant geometry |
+| | `TerrainMaxDistance` | `0` | Maximum terrain draw distance in metres (`0 = unlimited`); lowering it removes the largest mesh pass |
 | | `PropMaxDistance` / `BuildingMaxDistance` | `30000` / `30000` | Max draw distance (metres, `0 = unlimited`) for props / buildings |
-| | `MinDetailPixels` | `1.2` | Minimum projected radius (px, `0 = disabled`) for static clutter |
-| | `UnitMaxDistance` / `UnitMinDetailPixels` | `0` / `0` | Active unit distance & pixel thresholds (`0 = disabled` for pop-free tracking) |
+| | `MinDetailPixels` | `2.5` | Minimum projected radius (px, `0 = disabled`) for static clutter and scenery |
+| | `UnitMaxDistance` / `UnitMinDetailPixels` | `40000` / `2.5` | Active unit distance & pixel thresholds (`0 = disabled`) |
 | | `ExperimentalConeCulling` | `false` | Experimental CPU cone culling (can pop on close objects) |
 
 ---
