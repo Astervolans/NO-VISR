@@ -33,10 +33,11 @@ src/NOVISR/
 │   ├── VisrCategory.cs       mask 通道枚举 + 判定扩展
 │   ├── MultiplayerGuard.cs   多人检测 / 全员强制 Limited / 退出恢复配置
 │   ├── Diag.cs               编译期开关：发行版无诊断代码
+│   ├── VisrPerfMonitor.cs    环形性能采样与 CSV/摘要导出（仅开发版）
 │   ├── Log.cs                日志门面
 │   └── ColorUtil.cs          sRGB -> linear
 ├── Targets/
-│   ├── TargetRegistry.cs     地图静态扫描 + 4Hz 单位刷新 + 水来源
+│   ├── TargetRegistry.cs     地图静态扫描 + 分帧限时单位刷新 + 水来源
 │   ├── TargetBuilder.cs      renderer -> solid submesh 列表
 │   ├── SolidClassifier.cs    材质不透明性缓存
 │   ├── FactionResolver.cs    友方/敌方/中立 + 数据链探测判定（trackingDatabase）
@@ -44,7 +45,10 @@ src/NOVISR/
 │   └── TargetEntry.cs        renderer 条目
 ├── Rendering/
 │   ├── VisrRenderer.cs       相机钩子 + 两个 ScriptableRenderPass
-│   ├── FrameBatcher.cs       相机视锥 + LOD 注册状态筛选 + 实例化批次
+│   ├── FrameBatcher.cs       兜底静态目标/单位空间网格 + 视锥/LOD 筛选 + 实例化批次
+│   ├── StaticDrawRenderers.cs 静态目标 DrawRenderers 白名单分组通道
+│   ├── SpatialGrid.cs        静态目标/地形/静止单位组 XZ 空间网格
+│   ├── HiZCuller.cs          Hi-Z 深度金字塔 + GPU 间接裁剪
 │   ├── VisrTargets.cs        Depth / Mask RenderTexture
 │   ├── ShaderBundle.cs       AssetBundle 加载
 │   ├── Palette.cs            配置 -> 统一轮廓/两种填充的最终颜色
@@ -105,6 +109,18 @@ CameraStateManager.mainCamera (Base camera, VISR active)
 
 如果某个不透明渲染器没有被 `TargetRegistry` 收录（没有 mesh、层级被跳过等），
 它不会写 VISR 深度，从而不会遮挡 VISR——这是已知边界，见 §8。
+
+### 3.3 静态目标 DrawRenderers 通道（1.0.6）
+
+- 满足全部准入条件的静态地图目标由 [StaticDrawRenderers](src/NOVISR/Rendering/StaticDrawRenderers.cs) 通过
+  `ScriptableRenderContext.DrawRenderers` 分组绘制：全部子网格为实体材质、Cull 模式统一、非静态合批、
+  原 shader 具备 URP forward pass、LODGroup 完整且类别受支持。
+- 在 `Renderer.renderingLayerMask` 的最高 10 位（22..31）中按「5 种静态类别 × 2 种 Cull 模式」各保留 1 bit 做白名单；
+  每组一次 `DrawRenderers`，使用该类别的 `NOVISR Depth` 覆盖材质并限定在 `Geometry..Transparent-1` 队列。
+  保留位在扫描/类别变化时写入，地图卸载或插件销毁时清除；若场景已有对象/灯光占用保留位则整体回退旧路径。
+- 混合透明/实体材质、静态合批、LOD 不完整等目标继续由 `FrameBatcher` 旧路径逐子网格绘制；
+  `MaskAll` 调试模式也整体绕过新通道以保持“强制全画”语义。
+- 两种路径仍写入同一组 Depth/Mask MRT 目标，保持单次 MRT 深度+类别来源；Hi-Z 只裁剪剩余的间接批次。
 
 ## 4. Mask 通道
 

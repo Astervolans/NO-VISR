@@ -100,6 +100,8 @@ namespace NOVISR.UI
 #if NOVISR_DEV
             if (config.ExportUnitsKey.Value.IsDown() && IsInputAvailable())
                 VisrUnitDump.Export();
+            if (config.ExportPerfKey.Value.IsDown() && IsInputAvailable())
+                VisrPerfMonitor.Export();
 #endif
         }
 
@@ -150,6 +152,8 @@ namespace NOVISR.UI
 #else
             if (!showHud)
                 return;
+            if (Event.current.type != EventType.Repaint)
+                return;
 #endif
 
             EnsureStyles();
@@ -175,6 +179,10 @@ namespace NOVISR.UI
                     VisrUnitDump.Export();
                 y += 26f;
 
+                if (GUI.Button(new Rect(16f, y, 210f, 22f), "Export perf report (CSV + summary)"))
+                    VisrPerfMonitor.Export();
+                y += 26f;
+
                 bool maskAll = GUI.Toggle(new Rect(16f, y, 200f, 22f), config.MaskAll.Value, " MaskAll");
                 if (maskAll != config.MaskAll.Value)
                     config.MaskAll.Value = maskAll;
@@ -184,6 +192,27 @@ namespace NOVISR.UI
                 if (forceUnits != config.ForceUnits.Value)
                     config.ForceUnits.Value = forceUnits;
                 y += 24f;
+
+                if (config.CenterLimitEnabled.Value)
+                {
+                    GUI.Label(new Rect(16f, y, 470f, 20f),
+                        "CenterLimit view: yellow=outer cone, orange=inner feather (dimmed outside)",
+                        _legendStyle);
+                    y += 18f;
+
+                    string cullText = "Cull scissor (white): full screen";
+                    NOVISR.Rendering.VisrRenderer renderer = Plugin.Renderer;
+                    if (renderer != null && renderer.DebugCullRectValid && renderer.DebugCullRect.width > 0f)
+                    {
+                        Rect r = renderer.DebugCullRect;
+                        int targetWidth = renderer.Targets.Width > 0 ? renderer.Targets.Width : Mathf.Max(1, Screen.width);
+                        cullText = string.Format(
+                            "Cull scissor (white): {0:F0}x{1:F0} px at ({2:F0},{3:F0}) ({4:F0}% of width)",
+                            r.width, r.height, r.x, r.y, 100f * r.width / targetWidth);
+                    }
+                    GUI.Label(new Rect(16f, y, 470f, 20f), cullText, _legendStyle);
+                    y += 18f;
+                }
 
                 DrawMaskLegend(new Rect(16f, y, 190f, DebugLabels.Length * 16f + 12f));
             }

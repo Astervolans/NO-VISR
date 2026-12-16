@@ -3,6 +3,31 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 1.0.6(56) — 2026-12-16
+
+### 版本规则 / Versioning
+- **只有发布 GitHub Release 时才增加语义版本号**（`VisrInfo.Version` / csproj `<Version>`）；内部构建、开发构建、测试构建**只增加内部构建号**（`VisrInfo.BuildNumber` / `<FileVersion>` 最后一段 / `InformationalVersion` 括号内数字）。完整规则见 [docs/06-build.md](docs/06-build.md)「版本号规则」。
+- 本次发布：语义版本由 `1.0.5` 递增至 `1.0.6`；内部构建号在已使用的 `55` 之后递增至 `56`，即 `1.0.6(56)`。
+
+### Performance
+- **静态地图目标改由 `ScriptableRenderContext.DrawRenderers` 绘制**（[StaticDrawRenderers](src/NOVISR/Rendering/StaticDrawRenderers.cs)）：
+  - 扫描期把满足条件的静态目标（全部子网格为实体材质、Cull 模式一致、非静态合批、支持 URP forward pass、LODGroup 完整）分流到 DrawRenderers 通道；混合透明/实体材质、静态合批、局部 LOD 等回退到原有 `FrameBatcher` 逐子网格路径，不进入新通道，保证透明隔离与轮廓完整。
+  - 使用 `Renderer.renderingLayerMask` 顶部保留位做白名单标签（5 种静态类别 × 2 种 Cull 模式各占一 bit），按组 `DrawRenderers` 使用对应类别的深度/mask 覆盖材质；不逐帧遍历全部静态列表、不每帧打包静态矩阵；非注册、透明、忽略层级对象不带标签，不会写入 mask/深度。
+  - 深度与 mask 仍由同一次 MRT 绘制写入；Hi-Z 仍作用于剩余间接批次（单位与兜底静态目标）。
+- **合并后续性能管线优化**：
+  - 单位刷新改为 **0.35 ms/帧时间片**，静态单位/动态单位列表版本分离；建筑/容器/景物全局扫描降频并错峰（20 s / 30 s / 60 s）；建筑所属机场与类别缓存。
+  - 静态目标/静止单位缓存扫描期矩阵与可见性，每帧分片校验；静态/地形/静止单位组空间网格视锥与距离预裁剪。
+  - 批次缓冲数组化与批次代际/网格元数据缓存；`HiZCuller` 直接复用缓存的索引范围与包围盒；Hi-Z 在无间接实例或上一帧 part 数过少时跳过，mip 数上限 7；Hi-Z 关闭时清屏可限制在中心锥内。
+  - Composite 材质只在配置版本变化时刷新调色板/属性，缓存纹理引用、FOV/宽高比、噪点时间与座舱参数；缓存相机/座舱模式/隐藏单位/UV 翻转与水面 submesh 数；键位轮询缓存 action id。
+- **实测参考**：相比最近发布的 GitHub Release 1.0.5，同一场景约 **60 FPS → 73 FPS**（作者环境：AMD Ryzen 9 7945HX / NVIDIA GeForce RTX 4060 Laptop GPU，2560×1440，High）。
+
+### Fixed
+- **修复每几秒 VISR 画面瞬时消失又恢复（mask pass 中断）**：带缓存可见性的静态目标/静止单位在刷新周期之间被销毁后，`FrameBatcher.SubmitEntry` 仍对已销毁的 `Transform` 调用 `localToWorldMatrix`，抛出 `NullReferenceException` 并导致该帧（以及刷新移除前的若干帧）整个 mask pass 被跳过。现在 `SubmitEntry` 会先检查 `Transform` 是否存活，销毁对象直接跳过并修正缓存可见性，其余场景照常绘制。
+
+### Added (开发版)
+- 性能诊断报告：F9（或 MaskDebug 面板按钮）导出 2048 帧环形采样的 `perf-dump-*.csv` 与 `perf-dump-*-summary.txt`，包含 CPU/GPU 帧耗时、Draw/SetPass/三角面/顶点计数、Mask/Build 子阶段、空间网格、Hi-Z 与 DrawRenderers 静态分流统计；会话在 VISR 重新激活、配置变化或切换地图时重置。Release 版不包含这些诊断代码。
+- MaskDebug 在中心视野限制开启时显示诊断叠层：黄色外锥/橙色羽化内界与锥外压暗（视野范围），白色矩形为正常模式 scissor 裁剪范围（剔除范围），面板同步显示矩形像素尺寸与占比。
+
 ## 1.0.5(51) — 2026-12-15
 
 ### Performance

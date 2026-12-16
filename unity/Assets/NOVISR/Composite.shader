@@ -22,6 +22,8 @@ Shader "Hidden/NOVISR/Composite"
         _MaskSchema ("Mask schema version", Float) = 7
 
         _DebugMode ("Mask debug overlay", Float) = 0
+        _DebugCullRect ("Debug cull rect (normalized)", Vector) = (0, 0, 1, 1)
+        _DebugCullRectEnabled ("Debug cull rect enabled", Float) = 0
         _SrcBlend ("Source blend", Float) = 1
         _DstBlend ("Destination blend", Float) = 10
 
@@ -70,6 +72,8 @@ Shader "Hidden/NOVISR/Composite"
             float _SkyDepth;
             float _MaskSchema;
             float _DebugMode;
+            float4 _DebugCullRect;
+            float _DebugCullRectEnabled;
 
             float _OutlineWidth;
             float4 _CoastOutlineColor;
@@ -184,7 +188,7 @@ Shader "Hidden/NOVISR/Composite"
                 for (int k = 0; k < 8; k++)
                 {
                     int n = MaskAt(uv + kOffsets[k] * stepUV);
-                    if (IsSolidCat(n) && OutlineWidthPx() >= radius - 0.15)
+                    if (IsSolidCat(n))
                     {
                         outline = 1.0;
                         outlineCat = n;
@@ -326,15 +330,19 @@ Shader "Hidden/NOVISR/Composite"
                 return n * n;
             }
 
+            float ViewAngle(float2 uv)
+            {
+                float2 ndc = uv * 2.0 - 1.0;
+                float2 view = float2(ndc.x * _CenterLimitAspect, ndc.y) * _CenterLimitTanHalfFovY;
+                return atan(length(view));
+            }
+
             float OverlayMask(float2 uv)
             {
                 if (_CenterLimitEnabled < 0.5)
                     return 1.0;
 
-                float2 ndc = uv * 2.0 - 1.0;
-                float2 view = float2(ndc.x * _CenterLimitAspect, ndc.y) * _CenterLimitTanHalfFovY;
-                float angle = atan(length(view));
-
+                float angle = ViewAngle(uv);
                 float halfAngle = max(_CenterLimitHalfAngle, 0.01);
                 float feather = max(_CenterLimitFeather, 0.001);
                 float inner = max(0.002, halfAngle - feather);
@@ -372,7 +380,43 @@ Shader "Hidden/NOVISR/Composite"
                     int dbgCenter = MaskAt(uv);
                     float dbgDepth = DepthAt(uv);
                     bool dbgSky = (dbgCenter == CAT_NONE) && (dbgDepth > _SkyDepth);
-                    return DebugColorOf(dbgCenter, dbgSky);
+                    float4 dbgColor = DebugColorOf(dbgCenter, dbgSky);
+
+                    if (_CenterLimitEnabled > 0.5)
+                    {
+                        float angle = ViewAngle(uv);
+                        float halfAngle = max(_CenterLimitHalfAngle, 0.01);
+                        float feather = max(_CenterLimitFeather, 0.001);
+                        float inner = max(0.002, halfAngle - feather);
+                        float inside = 1.0 - smoothstep(inner, halfAngle, angle);
+
+                        // Dim the area the normal overlay would not cover, so the
+                        // effective view range (inner feather to outer cone) reads at a glance.
+                        dbgColor.rgb *= lerp(0.30, 1.0, inside);
+
+                        float aw = max(fwidth(angle), 0.00035);
+                        float outerLine = 1.0 - smoothstep(aw * 0.6, aw * 1.8, abs(angle - halfAngle));
+                        float innerLine = 1.0 - smoothstep(aw * 0.6, aw * 1.8, abs(angle - inner));
+                        dbgColor.rgb = lerp(dbgColor.rgb, float3(1.0, 0.92, 0.15), outerLine);
+                        dbgColor.rgb = lerp(dbgColor.rgb, float3(1.0, 0.55, 0.05), innerLine * 0.9);
+                        dbgColor.a = max(dbgColor.a, max(outerLine, innerLine) * 0.95);
+                    }
+
+                    if (_DebugCullRectEnabled > 0.5)
+                    {
+                        // White outline of the scissor rectangle the mask/composite
+                        // passes use when MaskDebug is off.
+                        float2 px = uv * _VisrMask_TexelSize.zw;
+                        float2 lo = _DebugCullRect.xy * _VisrMask_TexelSize.zw;
+                        float2 hi = _DebugCullRect.zw * _VisrMask_TexelSize.zw;
+                        float2 q = abs(px - (lo + hi) * 0.5) - (hi - lo) * 0.5;
+                        float sdBox = max(q.x, q.y);
+                        float border = 1.0 - smoothstep(0.6, 1.7, abs(sdBox));
+                        dbgColor.rgb = lerp(dbgColor.rgb, float3(1.0, 1.0, 1.0), border);
+                        dbgColor.a = max(dbgColor.a, border * 0.95);
+                    }
+
+                    return dbgColor;
                 }
 
                 float coneMask = OverlayMask(uv);
@@ -430,7 +474,8 @@ Shader "Hidden/NOVISR/Composite"
                 if (coast > 0.0)
                     color += _CoastOutlineColor.rgb;
 
-                color += NoiseAt(uv) * (_NoiseEnabled * _NoiseStrength * NOISE_AMPLITUDE);
+                if (_NoiseEnabled > 0.5)
+                    color += NoiseAt(uv) * (_NoiseStrength * NOISE_AMPLITUDE);
 
                 if (_CockpitMaskActive > 0.5)
                 {

@@ -55,6 +55,7 @@
 
 - **With VISR active**: Expect roughly a **5% – 30% FPS reduction** depending on unit count in view and camera angle, with potentially larger drops under extreme load.
 - **Performance options now scale CPU work, not just draw calls.** A spatial grid pre-culls static props/buildings, terrain tiles and stationary unit groups by the main-camera frustum and configured distance, so off-screen targets are never visited; static transforms are cached and the periodic scene/cockpit scans run on throttled timers. **`TerrainMaxDistance`** controls the terrain mesh pass itself, which is the largest remaining fixed cost; set it in `6. Performance` when you need a clearly measurable gain at very short distances.
+- **1.0.6 static `DrawRenderers` lane**: eligible solid static map targets are drawn through `ScriptableRenderContext.DrawRenderers` with a rendering-layer whitelist instead of the per-frame managed static traversal; mixed-material, static-batched and partial-LOD targets fall back to the legacy per-submesh path. Compared with 1.0.5 on the same scene, FPS improved from about **60 → 73 FPS**.
 - **Author benchmark reference**:
   - **Hardware**: AMD Ryzen 9 7945HX with Radeon Graphics / NVIDIA GeForce RTX 4060 Laptop GPU
   - **Conditions**: *Escalation* mission, `2560×1440` resolution, FPS cap Off, High graphics settings
@@ -102,7 +103,7 @@ Releases before **1.0.3** shipped a shader bundle with Direct3D 11 programs only
 
 ---
 
-## Default Settings (`1.0.5(51)`)
+## Default Settings (`1.0.6(56)`)
 
 | Section | Setting | Default | Description |
 | --- | --- | --- | --- |

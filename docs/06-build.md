@@ -81,6 +81,15 @@ dist/
 | Release（默认） | — | `dist/` | 否 |
 | Debug / `-Dev` | `NOVISR_DEV` | `dist-dev/` | 是（无需解锁码） |
 
+### 版本号规则
+
+自 1.0.6 起：
+
+- **只有正式发布 GitHub Release 时才增加语义版本号**（`VisrInfo.Version` / csproj `<Version>`，例如 `1.0.5` → `1.0.6`）。
+- **内部构建 / 开发构建 / 测试构建只增加内部构建号**（`VisrInfo.BuildNumber`、csproj `<FileVersion>` 最后一段、`InformationalVersion` 括号内数字），不得在内部构建时预先增加语义版本号。
+- 发布 GitHub Release 时：语义版本号进位一次，内部构建号在最近一次已使用的内部构建号基础上继续 +1（例如 `1.0.5(51)` 发布后内部构建到 `1.0.5(55)`，下一次 GitHub Release 为 `1.0.6(56)`）。
+- `[BepInPlugin]` 仍然只接收纯数字语义版本（不带括号构建号）；日志/文档使用 `语义版本(内部构建号)` 文本。
+
 ## 4. 一键构建
 
 ```powershell
@@ -90,9 +99,16 @@ dist/
 
 顺序不能反：`build.ps1` 只复制已存在的 bundle。
 
-## 5. 不自动部署
+## 5. 自动部署
 
-构建脚本**不会**复制到游戏目录，也不会启动游戏。部署见 `docs/05-test-and-release.md` §1。
+`tools/build.ps1` 默认在构建成功、更新 `dist/`（或 `dist-dev/`）后，把 `NOVISR.dll` 与 `novisr.shaders` 复制到
+`<GameDir>\BepInEx\plugins\NOVISR`，但**不会启动游戏**，也不会删除插件目录里的其它文件。
+
+- `-NoDeploy`：只构建并写入 `dist/` / `dist-dev/`，不复制到游戏目录。
+- `-DeployDir <path>`：覆盖部署目录（默认 `<GameDir>\BepInEx\plugins\NOVISR`）。
+- `-Dev`：构建开发诊断版到 `dist-dev/`，部署行为相同。
+
+手动部署与测试流程见 `docs/05-test-and-release.md` §1。
 
 ## 6. 常见问题
 

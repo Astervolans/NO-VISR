@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Reflection;
 using System.Text;
 using UnityEngine;
@@ -100,9 +101,17 @@ namespace NOVISR.Rendering
             internal VisrCategory Category;
             internal bool UnitOwned;
             internal bool DoubleSided;
-            internal readonly List<Matrix4x4> Matrices = new List<Matrix4x4>(64);
-            internal Matrix4x4[] Buffer;
+            internal Matrix4x4[] Matrices = new Matrix4x4[64];
+            internal int Count;
             internal bool Active;
+            internal int Generation;
+
+            internal void Add(in Matrix4x4 matrix)
+            {
+                if (Count == Matrices.Length)
+                    Array.Resize(ref Matrices, Count == 0 ? 64 : Count * 2);
+                Matrices[Count++] = matrix;
+            }
         }
 
         private readonly struct IndirectBatchKey : IEquatable<IndirectBatchKey>
@@ -146,8 +155,61 @@ namespace NOVISR.Rendering
             internal int Submesh;
             internal int SubmeshCount;
             internal bool DoubleSided;
-            internal readonly List<GpuInstanceData> Instances = new List<GpuInstanceData>(64);
+            internal GpuInstanceData[] Instances = new GpuInstanceData[64];
+            internal int Count;
             internal bool Active;
+
+            internal bool MetadataValid;
+            internal uint IndexCount;
+            internal uint IndexStart;
+            internal uint BaseVertex;
+            internal GpuBatchBounds Bounds;
+            internal int Generation;
+
+            internal void Add(in GpuInstanceData instance)
+            {
+                if (Count == Instances.Length)
+                    Array.Resize(ref Instances, Count == 0 ? 64 : Count * 2);
+                Instances[Count++] = instance;
+            }
+
+            internal void EnsureMetadata(Mesh mesh, int submesh)
+            {
+                if (MetadataValid)
+                    return;
+
+                MetadataValid = true;
+                if (mesh == null || submesh < 0 || submesh >= mesh.subMeshCount)
+                {
+                    IndexCount = 0u;
+                    Bounds = new GpuBatchBounds { MaxPad = new Vector4(0f, 0f, 0f, 1f) };
+                    return;
+                }
+
+                IndexCount = mesh.GetIndexCount(submesh);
+                IndexStart = mesh.GetIndexStart(submesh);
+                BaseVertex = mesh.GetBaseVertex(submesh);
+
+                Bounds bounds = mesh.bounds;
+                Vector3 extents = bounds.extents;
+                if (extents.sqrMagnitude <= 1e-6f)
+                {
+                    Bounds = new GpuBatchBounds { MaxPad = new Vector4(0f, 0f, 0f, 1f) };
+                }
+                else
+                {
+                    Vector3 center = bounds.center;
+                    float pad = Mathf.Max(0.25f, extents.magnitude * 0.02f);
+                    Vector3 padVec = new Vector3(pad, pad, pad);
+                    Vector3 min = center - extents - padVec;
+                    Vector3 max = center + extents + padVec;
+                    Bounds = new GpuBatchBounds
+                    {
+                        MinPad = new Vector4(min.x, min.y, min.z, 0f),
+                        MaxPad = new Vector4(max.x, max.y, max.z, 0f),
+                    };
+                }
+            }
         }
 
         private struct DirectDraw
@@ -200,11 +262,16 @@ namespace NOVISR.Rendering
         private readonly SpatialGrid<TargetEntry> _terrainGrid = new SpatialGrid<TargetEntry>(StaticGridCellSize);
         private readonly SpatialGrid<UnitGroup> _unitGroupGrid = new SpatialGrid<UnitGroup>(StaticGridCellSize);
         private readonly List<TargetEntry> _alwaysStatics = new List<TargetEntry>(256);
-        private readonly List<TargetEntry> _queryStatics = new List<TargetEntry>(2048);
+        private readonly List<TargetEntry> _terrainStatics = new List<TargetEntry>(512);
+        private readonly List<SpatialGrid<TargetEntry>.CellHit> _terrainHits = new List<SpatialGrid<TargetEntry>.CellHit>(256);
+        private readonly List<SpatialGrid<TargetEntry>.CellHit> _staticHits = new List<SpatialGrid<TargetEntry>.CellHit>(256);
         private readonly List<UnitGroup> _alwaysUnitGroups = new List<UnitGroup>(512);
-        private readonly List<UnitGroup> _queryUnitGroups = new List<UnitGroup>(512);
+        private readonly List<SpatialGrid<UnitGroup>.CellHit> _unitGroupHits = new List<SpatialGrid<UnitGroup>.CellHit>(128);
         private int _indexedStaticVersion = -1;
-        private int _indexedUnitGroupVersion = -1;
+        private IReadOnlyList<TargetEntry> _indexedStaticSource;
+        private int _indexedStaticUnitVersion = -1;
+        private int _indexedDynamicUnitVersion = -1;
+        private int _batchGeneration = 1;
         private readonly Matrix4x4[] _instanceChunk = new Matrix4x4[InstanceLimit];
         private Unit _cachedCockpitExtraUnit;
         private float _nextCockpitExtraScan;
@@ -249,6 +316,7 @@ namespace NOVISR.Rendering
         private int _partCount;
         private int _cockpitPartCount;
         private int _entryCount;
+        private int _indirectInstanceCount;
 
         private int _skipDisabled;
         private int _skipInactive;
@@ -270,6 +338,14 @@ namespace NOVISR.Rendering
         private int _skippedBadSubmesh;
         private int _skippedDegenerateMatrix;
 
+#if NOVISR_DEV
+        private float _devBuildSetupMs;
+        private float _devBuildIndexMs;
+        private float _devBuildTerrainMs;
+        private float _devBuildStaticMs;
+        private float _devBuildUnitGroupsMs;
+#endif
+
         private readonly HashSet<TargetEntry> _drawnEntries = new HashSet<TargetEntry>();
         private readonly int[] _visibleByCategory = new int[(int)VisrCategory.Count];
         private readonly Dictionary<Unit, int> _drawnPartsByUnit = new Dictionary<Unit, int>(256);
@@ -286,6 +362,7 @@ namespace NOVISR.Rendering
         }
 
         internal int VisibleCount => _visibleCount;
+        internal int IndirectInstanceCount => _indirectInstanceCount;
         internal int ActiveBatchCount =>
             _activeTerrainBatches.Count + _activeNearBatches.Count +
             _activeMidBatches.Count + _activeFarBatches.Count +
@@ -356,11 +433,15 @@ namespace NOVISR.Rendering
             _terrainGrid.Clear();
             _unitGroupGrid.Clear();
             _alwaysStatics.Clear();
-            _queryStatics.Clear();
+            _terrainStatics.Clear();
+            _terrainHits.Clear();
+            _staticHits.Clear();
             _alwaysUnitGroups.Clear();
-            _queryUnitGroups.Clear();
+            _unitGroupHits.Clear();
             _indexedStaticVersion = -1;
-            _indexedUnitGroupVersion = -1;
+            _indexedStaticUnitVersion = -1;
+            _indexedDynamicUnitVersion = -1;
+            _batchGeneration++;
             _cachedCockpitExtraUnit = null;
             _nextCockpitExtraScan = 0f;
             _lastLoggedCockpitUnit = null;
@@ -372,6 +453,7 @@ namespace NOVISR.Rendering
 
         internal void Build(
             TargetRegistry registry,
+            IReadOnlyList<TargetEntry> staticEntries,
             Camera camera,
             int targetHeight,
             Unit cockpitUnit,
@@ -381,6 +463,9 @@ namespace NOVISR.Rendering
             bool collectCockpitUnit,
             bool useIndirect)
         {
+#if NOVISR_DEV
+            long perfSetupStart = Stopwatch.GetTimestamp();
+#endif
             ClearActiveBatches(_activeTerrainBatches);
             ClearActiveBatches(_activeNearBatches);
             ClearActiveBatches(_activeMidBatches);
@@ -397,6 +482,7 @@ namespace NOVISR.Rendering
             _partCount = 0;
             _cockpitPartCount = 0;
             _entryCount = 0;
+            _indirectInstanceCount = 0;
 
             _skipDisabled = 0;
             _skipInactive = 0;
@@ -519,10 +605,28 @@ namespace NOVISR.Rendering
                     _scanFrustumPlanes[i] = _frustumPlanes[i];
             }
 
-            EnsureStaticIndex(registry);
+#if NOVISR_DEV
+            long perfSetupEnd = Stopwatch.GetTimestamp();
+#endif
+            EnsureStaticIndex(registry, staticEntries);
             EnsureUnitGroupIndex(registry);
-            AddStaticEntries(registry);
+#if NOVISR_DEV
+            long perfIndexEnd = Stopwatch.GetTimestamp();
+            _devBuildTerrainMs = 0f;
+            _devBuildStaticMs = 0f;
+#endif
+            AddStaticEntries(staticEntries);
+#if NOVISR_DEV
+            long perfStaticEnd = Stopwatch.GetTimestamp();
+#endif
             AddUnitGroups(registry, registry.Classifier);
+#if NOVISR_DEV
+            long perfEnd = Stopwatch.GetTimestamp();
+            double perfScale = 1000.0 / Stopwatch.Frequency;
+            _devBuildSetupMs = (float)((perfSetupEnd - perfSetupStart) * perfScale);
+            _devBuildIndexMs = (float)((perfIndexEnd - perfSetupEnd) * perfScale);
+            _devBuildUnitGroupsMs = (float)((perfEnd - perfStaticEnd) * perfScale);
+#endif
         }
 
         private static void ClearActiveBatches(List<Batch> batches)
@@ -530,7 +634,7 @@ namespace NOVISR.Rendering
             for (int i = 0; i < batches.Count; i++)
             {
                 Batch b = batches[i];
-                b.Matrices.Clear();
+                b.Count = 0;
                 b.Active = false;
             }
 
@@ -542,7 +646,7 @@ namespace NOVISR.Rendering
             for (int i = 0; i < batches.Count; i++)
             {
                 IndirectBatch b = batches[i];
-                b.Instances.Clear();
+                b.Count = 0;
                 b.Active = false;
             }
 
@@ -593,16 +697,18 @@ namespace NOVISR.Rendering
             return distSq > 1f && (radius * radius * _projScaleSq) < (distSq * minPxSq);
         }
 
-        private void EnsureStaticIndex(TargetRegistry registry)
+        private void EnsureStaticIndex(TargetRegistry registry, IReadOnlyList<TargetEntry> staticEntries)
         {
-            if (_indexedStaticVersion == registry.StaticVersion)
+            if (_indexedStaticVersion == registry.StaticVersion &&
+                ReferenceEquals(_indexedStaticSource, staticEntries))
                 return;
 
             _staticGrid.Clear();
             _terrainGrid.Clear();
             _alwaysStatics.Clear();
+            _terrainStatics.Clear();
 
-            IReadOnlyList<TargetEntry> entries = registry.Statics;
+            IReadOnlyList<TargetEntry> entries = staticEntries;
             for (int i = 0; i < entries.Count; i++)
             {
                 TargetEntry entry = entries[i];
@@ -617,6 +723,7 @@ namespace NOVISR.Rendering
                 }
                 else if (entry.IsTerrainSurface)
                 {
+                    _terrainStatics.Add(entry);
                     // Match StaticFrustumTest's 10% frustum padding so grid pre-culling
                     // never drops a tile the per-entry test would still have kept.
                     _terrainGrid.Add(entry.StaticCenter, entry.BoundingRadius * 1.1f, entry);
@@ -628,50 +735,90 @@ namespace NOVISR.Rendering
             }
 
             _indexedStaticVersion = registry.StaticVersion;
+            _indexedStaticSource = staticEntries;
         }
 
-        private void AddStaticEntries(TargetRegistry registry)
+        private void AddStaticEntries(IReadOnlyList<TargetEntry> staticEntries)
         {
             // A debug view that ignores culling must visit every registered static
             // entry (the spatial grids only contain scan-space entries).
             if (_ignoreUnityVisibility)
             {
-                AddStaticList(registry.Statics);
+                AddStaticList(staticEntries);
                 return;
             }
 
+#if NOVISR_DEV
+            _devBuildTerrainMs = 0f;
+            _devBuildStaticMs = 0f;
+            long perfTerrainStart = Stopwatch.GetTimestamp();
+#endif
             Vector3 scanCamera = _hasOriginDelta ? _cameraPos - _originDelta : _cameraPos;
 
-            // Terrain is the large backdrop; the grid query culls entire off-screen
-            // cells, so tiles behind the camera never enter the per-entry loop.
-            _terrainGrid.QueryFrustum(_scanFrustumPlanes, scanCamera, _terrainMaxDist, _queryStatics);
-            for (int i = 0; i < _queryStatics.Count; i++)
-                AddStaticEntry(_queryStatics[i]);
+            if (_terrainMaxDist <= 0f)
+            {
+                // With no terrain distance limit the grid cannot pre-cull by distance
+                // and the ~hundreds of tiles are cheaper to test directly than to route
+                // through per-cell bounds.
+                for (int i = 0; i < _terrainStatics.Count; i++)
+                    AddStaticEntry(_terrainStatics[i], skipFrustumTest: false, skipDistanceTest: false);
+            }
+            else
+            {
+                _terrainGrid.QueryFrustum(_scanFrustumPlanes, scanCamera, _terrainMaxDist, _terrainHits);
+                for (int h = 0; h < _terrainHits.Count; h++)
+                {
+                    SpatialGrid<TargetEntry>.CellHit hit = _terrainHits[h];
+                    List<TargetEntry> items = hit.Cell.Items;
+                    for (int i = 0; i < items.Count; i++)
+                    {
+                        AddStaticEntry(items[i], hit.FullyInsideFrustum, hit.FullyWithinDistance);
+                    }
+                }
+            }
+
+#if NOVISR_DEV
+            long perfTerrainEnd = Stopwatch.GetTimestamp();
+#endif
 
             float queryRadius = _propMaxDist > 0f && _buildingMaxDist > 0f
                 ? Mathf.Max(_propMaxDist, _buildingMaxDist)
                 : 0f;
-            _staticGrid.QueryFrustum(_scanFrustumPlanes, scanCamera, queryRadius, _queryStatics);
-            for (int i = 0; i < _queryStatics.Count; i++)
-                AddStaticEntry(_queryStatics[i]);
+            bool equalDistances = _propMaxDistSq == _buildingMaxDistSq;
+            _staticGrid.QueryFrustum(_scanFrustumPlanes, scanCamera, queryRadius, _staticHits);
+            for (int h = 0; h < _staticHits.Count; h++)
+            {
+                SpatialGrid<TargetEntry>.CellHit hit = _staticHits[h];
+                bool skipDistance = equalDistances && hit.FullyWithinDistance;
+                List<TargetEntry> items = hit.Cell.Items;
+                for (int i = 0; i < items.Count; i++)
+                    AddStaticEntry(items[i], hit.FullyInsideFrustum, skipDistance);
+            }
 
             for (int i = 0; i < _alwaysStatics.Count; i++)
-                AddStaticEntry(_alwaysStatics[i]);
+                AddStaticEntry(_alwaysStatics[i], skipFrustumTest: false, skipDistanceTest: false);
+
+#if NOVISR_DEV
+            long perfStaticEnd = Stopwatch.GetTimestamp();
+            double perfScale = 1000.0 / Stopwatch.Frequency;
+            _devBuildTerrainMs = (float)((perfTerrainEnd - perfTerrainStart) * perfScale);
+            _devBuildStaticMs = (float)((perfStaticEnd - perfTerrainEnd) * perfScale);
+#endif
         }
 
         private void AddStaticList(IReadOnlyList<TargetEntry> entries)
         {
             for (int i = 0; i < entries.Count; i++)
-                AddStaticEntry(entries[i]);
+                AddStaticEntry(entries[i], skipFrustumTest: false, skipDistanceTest: false);
         }
 
-        private void AddStaticEntry(TargetEntry entry)
+        private void AddStaticEntry(TargetEntry entry, bool skipFrustumTest, bool skipDistanceTest)
         {
             if (entry == null)
                 return;
 
             _entryCount++;
-            if (!IsStaticVisible(entry, out float distSq))
+            if (!IsStaticVisible(entry, skipFrustumTest, skipDistanceTest, out float distSq))
                 return;
 
             SubmitEntry(entry, isUnit: false, distSq);
@@ -679,21 +826,32 @@ namespace NOVISR.Rendering
 
         private void EnsureUnitGroupIndex(TargetRegistry registry)
         {
-            if (_indexedUnitGroupVersion == registry.UnitGroupVersion)
+            bool staticChanged = _indexedStaticUnitVersion != registry.StaticUnitVersion;
+            bool listChanged = _indexedDynamicUnitVersion != registry.UnitGroupVersion;
+            if (!staticChanged && !listChanged)
                 return;
 
-            _unitGroupGrid.Clear();
-            _alwaysUnitGroups.Clear();
+            // Dynamic unit churn (missiles, aircraft, Limited tracking flips) only
+            // changes the membership of the always-scanned list. Rebuilding the
+            // stationary-unit spatial grid is reserved for static unit changes.
+            if (staticChanged)
+                _unitGroupGrid.Clear();
+
+            if (listChanged || staticChanged)
+                _alwaysUnitGroups.Clear();
 
             IReadOnlyList<UnitGroup> groups = registry.UnitGroups;
             for (int i = 0; i < groups.Count; i++)
             {
                 UnitGroup group = groups[i];
-                if (group == null)
+                if (group == null || group.Entries == null || group.Entries.Length == 0)
                     continue;
 
                 if (group.IsStaticUnit && group.SharesMapOrigin && group.BoundRadius > 0.0001f)
                 {
+                    if (!staticChanged)
+                        continue;
+
                     // Same padding as the per-group SphereInFrustum test.
                     float frustumRadius = Mathf.Max(group.BoundRadius * 1.15f, group.BoundRadius + 2f);
                     _unitGroupGrid.Add(group.StaticPosition, frustumRadius, group);
@@ -702,7 +860,8 @@ namespace NOVISR.Rendering
                     _alwaysUnitGroups.Add(group);
             }
 
-            _indexedUnitGroupVersion = registry.UnitGroupVersion;
+            _indexedStaticUnitVersion = registry.StaticUnitVersion;
+            _indexedDynamicUnitVersion = registry.UnitGroupVersion;
         }
 
         private void AddUnitGroups(TargetRegistry registry, SolidClassifier classifier)
@@ -711,7 +870,7 @@ namespace NOVISR.Rendering
             if (_ignoreUnityVisibility)
             {
                 for (int g = 0; g < groups.Count; g++)
-                    AddUnitGroup(groups[g], classifier);
+                    AddUnitGroup(groups[g], classifier, skipFrustumTest: false, skipDistanceTest: false);
                 return;
             }
 
@@ -719,15 +878,20 @@ namespace NOVISR.Rendering
             // still get the per-group frustum/distance test. Stationary map buildings
             // and scenery are pre-filtered by the grid before their entries are touched.
             for (int g = 0; g < _alwaysUnitGroups.Count; g++)
-                AddUnitGroup(_alwaysUnitGroups[g], classifier);
+                AddUnitGroup(_alwaysUnitGroups[g], classifier, skipFrustumTest: false, skipDistanceTest: false);
 
             Vector3 scanCamera = _hasOriginDelta ? _cameraPos - _originDelta : _cameraPos;
-            _unitGroupGrid.QueryFrustum(_scanFrustumPlanes, scanCamera, _buildingMaxDist, _queryUnitGroups);
-            for (int g = 0; g < _queryUnitGroups.Count; g++)
-                AddUnitGroup(_queryUnitGroups[g], classifier);
+            _unitGroupGrid.QueryFrustum(_scanFrustumPlanes, scanCamera, _buildingMaxDist, _unitGroupHits);
+            for (int h = 0; h < _unitGroupHits.Count; h++)
+            {
+                SpatialGrid<UnitGroup>.CellHit hit = _unitGroupHits[h];
+                List<UnitGroup> items = hit.Cell.Items;
+                for (int g = 0; g < items.Count; g++)
+                    AddUnitGroup(items[g], classifier, hit.FullyInsideFrustum, hit.FullyWithinDistance);
+            }
         }
 
-        private void AddUnitGroup(UnitGroup group, SolidClassifier classifier)
+        private void AddUnitGroup(UnitGroup group, SolidClassifier classifier, bool skipFrustumTest, bool skipDistanceTest)
         {
             if (group == null || group.Entries == null || group.Entries.Length == 0)
                 return;
@@ -754,7 +918,7 @@ namespace NOVISR.Rendering
 
                 distSq = (center - _cameraPos).sqrMagnitude;
 
-                if (group.IsStaticUnit && _buildingMaxDistSq > 0f && distSq > _buildingMaxDistSq)
+                if (!skipDistanceTest && group.IsStaticUnit && _buildingMaxDistSq > 0f && distSq > _buildingMaxDistSq)
                 {
                     float maxR = _buildingMaxDist + group.BoundRadius;
                     if (distSq > maxR * maxR)
@@ -764,7 +928,7 @@ namespace NOVISR.Rendering
                         return;
                     }
                 }
-                else if (!group.IsStaticUnit && _unitMaxDistSq > 0f && distSq > _unitMaxDistSq)
+                else if (!skipDistanceTest && !group.IsStaticUnit && _unitMaxDistSq > 0f && distSq > _unitMaxDistSq)
                 {
                     float maxR = _unitMaxDist + group.BoundRadius;
                     if (distSq > maxR * maxR)
@@ -784,7 +948,7 @@ namespace NOVISR.Rendering
                 }
 
                 float frustumRadius = Mathf.Max(group.BoundRadius * 1.15f, group.BoundRadius + 2f);
-                if (!SphereInFrustum(center, frustumRadius))
+                if (!skipFrustumTest && !SphereInFrustum(center, frustumRadius))
                 {
                     _entryCount += group.Entries.Length;
                     _skipFrustum += group.Entries.Length;
@@ -923,6 +1087,8 @@ namespace NOVISR.Rendering
                     _cockpitGroupRenderers[entry.Renderer] = entry.Parts != null ? entry.Parts.Length : 0;
                     if (!_cockpitGroupMaterials.ContainsKey(entry.Renderer))
                         _cockpitGroupMaterials[entry.Renderer] = entry.Renderer.sharedMaterials;
+                    if (SolidClassifier.IsOwnAircraftGlassRenderer(entry.Renderer))
+                        _cockpitGlassRenderers.Add(entry.Renderer);
                 }
             }
 
@@ -1230,7 +1396,7 @@ namespace NOVISR.Rendering
         private void SubmitCockpitPart(SolidPart part, in Matrix4x4 matrix, bool isCockpitLayer)
         {
             _cockpitPartCount++;
-            if (part.Mesh == null)
+            if (!part.HasMesh)
             {
                 List<DirectDraw> directList = isCockpitLayer ? _cockpitOverlayDirectDraws : _cockpitMainDirectDraws;
                 directList.Add(new DirectDraw
@@ -1292,7 +1458,7 @@ namespace NOVISR.Rendering
             if (renderer == null || renderer.forceRenderingOff || !renderer.enabled)
                 return false;
 
-            if (_cockpitGlassRenderers.Contains(renderer) || SolidClassifier.IsOwnAircraftGlassRenderer(renderer))
+            if (_cockpitGlassRenderers.Contains(renderer))
                 return false;
 
             if (entry.Lod.Info != null && entry.Lod.LodMask != 0u)
@@ -1308,8 +1474,25 @@ namespace NOVISR.Rendering
         private void SubmitEntry(TargetEntry entry, bool isUnit, float distSq)
         {
             Matrix4x4 matrix;
-            if (entry.HasStaticMatrix && entry.SharesMapOrigin)
+            bool useCachedMatrix = entry.HasStaticMatrix && entry.SharesMapOrigin;
+            if (useCachedMatrix)
             {
+                // Cached-visibility entries skip the per-frame GameObject checks, so a
+                // transform destroyed between registry refresh cycles can still look
+                // visible. Never trust it without verifying the Unity object is alive.
+                if (entry.CachedRuntimeVisibility && entry.Transform == null)
+                {
+                    entry.RuntimeVisible = false;
+                    _skipInactive++;
+                    return;
+                }
+
+                if (!entry.StaticMatrixValid)
+                {
+                    _skippedDegenerateMatrix += entry.Parts.Length;
+                    return;
+                }
+
                 matrix = entry.StaticMatrix;
                 if (_hasOriginDelta)
                 {
@@ -1320,13 +1503,21 @@ namespace NOVISR.Rendering
             }
             else
             {
-                matrix = entry.Transform.localToWorldMatrix;
-            }
+                Transform transform = entry.Transform;
+                if (transform == null)
+                {
+                    if (entry.CachedRuntimeVisibility)
+                        entry.RuntimeVisible = false;
+                    _skipInactive++;
+                    return;
+                }
 
-            if (IsDegenerateMatrix(matrix))
-            {
-                _skippedDegenerateMatrix += entry.Parts.Length;
-                return;
+                matrix = transform.localToWorldMatrix;
+                if (IsDegenerateMatrix(matrix))
+                {
+                    _skippedDegenerateMatrix += entry.Parts.Length;
+                    return;
+                }
             }
 
             _visibleCount++;
@@ -1367,13 +1558,10 @@ namespace NOVISR.Rendering
             for (int p = 0; p < entry.Parts.Length; p++)
             {
                 SolidPart part = entry.Parts[p];
-                if (part.Renderer == null)
-                    continue;
-
                 if (useIndirectPool)
-                    AddIndirectPart(part, entry.Category, matrix, isUnit);
+                    AddIndirectPart(ref entry.Parts[p], entry.Category, matrix, isUnit);
                 else
-                    AddPart(part, entry.Category, matrix, isUnit, targetBatchList);
+                    AddPart(ref entry.Parts[p], entry.Category, matrix, isUnit, targetBatchList);
             }
         }
 
@@ -1385,7 +1573,7 @@ namespace NOVISR.Rendering
             return (c0 + c1 + c2) <= 0.0000001f;
         }
 
-        private bool IsStaticVisible(TargetEntry entry, out float distSq)
+        private bool IsStaticVisible(TargetEntry entry, bool skipFrustumTest, bool skipDistanceTest, out float distSq)
         {
             distSq = 0f;
             if ((_cullingMask & entry.LayerBit) == 0)
@@ -1394,9 +1582,15 @@ namespace NOVISR.Rendering
                 return false;
             }
 
+            if (entry.CachedRuntimeVisibility && !entry.RuntimeVisible)
+            {
+                _skipInactive++;
+                return false;
+            }
+
             if (!_ignoreUnityVisibility)
             {
-                if (!StaticFrustumTest(entry, out Vector3 worldCenter, out float radius))
+                if (!StaticFrustumTest(entry, skipFrustumTest, out Vector3 worldCenter, out float radius))
                 {
                     _skipFrustum++;
                     return false;
@@ -1412,7 +1606,7 @@ namespace NOVISR.Rendering
 
                 if (entry.IsTerrainSurface)
                 {
-                    if (_terrainMaxDistSq > 0f)
+                    if (!skipDistanceTest && _terrainMaxDistSq > 0f)
                     {
                         float maxR = _terrainMaxDist + radius;
                         if (distSq > maxR * maxR)
@@ -1424,7 +1618,7 @@ namespace NOVISR.Rendering
                 }
                 else if (entry.Category == VisrCategory.Static)
                 {
-                    if (_propMaxDistSq > 0f && distSq > _propMaxDistSq)
+                    if (!skipDistanceTest && _propMaxDistSq > 0f && distSq > _propMaxDistSq)
                     {
                         _skipDistance++;
                         return false;
@@ -1439,7 +1633,7 @@ namespace NOVISR.Rendering
                         return false;
                     }
                 }
-                else if (!entry.IsTerrainSurface && _buildingMaxDistSq > 0f && distSq > _buildingMaxDistSq)
+                else if (!entry.IsTerrainSurface && !skipDistanceTest && _buildingMaxDistSq > 0f && distSq > _buildingMaxDistSq)
                 {
                     _skipDistance++;
                     return false;
@@ -1468,6 +1662,12 @@ namespace NOVISR.Rendering
                     return false;
                 }
 
+                if (entry.CachedRuntimeVisibility)
+                {
+                    _drawnLodEntries++;
+                    return true;
+                }
+
                 GameObject go = entry.GameObject;
                 if (go == null || !go.activeInHierarchy)
                 {
@@ -1482,6 +1682,9 @@ namespace NOVISR.Rendering
                 _drawnLodEntries++;
                 return true;
             }
+
+            if (entry.CachedRuntimeVisibility)
+                return true;
 
             GameObject nonLodGo = entry.GameObject;
             if (nonLodGo == null || !nonLodGo.activeInHierarchy)
@@ -1531,6 +1734,23 @@ namespace NOVISR.Rendering
                         return false;
                     }
                 }
+            }
+
+            if (entry.CachedRuntimeVisibility)
+            {
+                if (!entry.RuntimeVisible)
+                {
+                    _skipInactive++;
+                    return false;
+                }
+
+                if (hasLod)
+                {
+                    _drawnLodEntries++;
+                    return true;
+                }
+
+                return true;
             }
 
             GameObject go = entry.GameObject;
@@ -1662,7 +1882,7 @@ namespace NOVISR.Rendering
             }
         }
 
-        private bool StaticFrustumTest(TargetEntry entry, out Vector3 worldCenter, out float radius)
+        private bool StaticFrustumTest(TargetEntry entry, bool skipFrustumTest, out Vector3 worldCenter, out float radius)
         {
             if (entry.HasStaticCenter && entry.BoundingRadius > 0.0001f)
             {
@@ -1670,14 +1890,14 @@ namespace NOVISR.Rendering
                 {
                     worldCenter = _hasOriginDelta ? entry.StaticCenter + _originDelta : entry.StaticCenter;
                     radius = entry.BoundingRadius;
-                    return SphereInFrustum(worldCenter, radius * 1.1f);
+                    return skipFrustumTest || SphereInFrustum(worldCenter, radius * 1.1f);
                 }
 
                 if (entry.Transform != null)
                 {
                     worldCenter = entry.Transform.TransformPoint(entry.LocalCenter);
                     radius = entry.BoundingRadius;
-                    return SphereInFrustum(worldCenter, radius * 1.1f);
+                    return skipFrustumTest || SphereInFrustum(worldCenter, radius * 1.1f);
                 }
             }
 
@@ -1685,7 +1905,7 @@ namespace NOVISR.Rendering
             {
                 worldCenter = entry.Transform.TransformPoint(entry.LocalCenter);
                 radius = entry.BoundingRadius;
-                return SphereInFrustum(worldCenter, radius * 1.1f);
+                return skipFrustumTest || SphereInFrustum(worldCenter, radius * 1.1f);
             }
 
             Renderer renderer = entry.Renderer;
@@ -1706,7 +1926,7 @@ namespace NOVISR.Rendering
 
             worldCenter = bounds.center;
             radius = bounds.extents.magnitude;
-            return GeometryUtility.TestPlanesAABB(_frustumPlanes, bounds);
+            return skipFrustumTest || GeometryUtility.TestPlanesAABB(_frustumPlanes, bounds);
         }
 
         private static int CountLevels(Renderer[][] levels)
@@ -1748,14 +1968,15 @@ namespace NOVISR.Rendering
         }
 
         private void AddIndirectPart(
-            SolidPart part,
+            ref SolidPart part,
             VisrCategory category,
             in Matrix4x4 matrix,
             bool unitOwned)
         {
             _partCount++;
+            _indirectInstanceCount++;
 
-            if (part.Mesh == null)
+            if (!part.HasMesh)
             {
                 _directDraws.Add(new DirectDraw
                 {
@@ -1768,20 +1989,26 @@ namespace NOVISR.Rendering
                 return;
             }
 
-            IndirectBatchKey key = new IndirectBatchKey(part.MeshId, part.Submesh, part.DoubleSided);
-            if (!_indirectBatches.TryGetValue(key, out IndirectBatch batch))
+            IndirectBatch batch = part.IndirectBatchRef as IndirectBatch;
+            if (batch == null || batch.Generation != _batchGeneration)
             {
-                batch = new IndirectBatch
+                IndirectBatchKey key = new IndirectBatchKey(part.MeshId, part.Submesh, part.DoubleSided);
+                if (!_indirectBatches.TryGetValue(key, out batch))
                 {
-                    Mesh = part.Mesh,
-                    Submesh = part.Submesh,
-                    SubmeshCount = part.SubmeshCount,
-                    DoubleSided = part.DoubleSided,
-                };
-                _indirectBatches.Add(key, batch);
+                    batch = new IndirectBatch
+                    {
+                        Mesh = part.Mesh,
+                        Submesh = part.Submesh,
+                        SubmeshCount = part.SubmeshCount,
+                        DoubleSided = part.DoubleSided,
+                        Generation = _batchGeneration,
+                    };
+                    _indirectBatches.Add(key, batch);
+                }
+                part.IndirectBatchRef = batch;
             }
 
-            batch.Instances.Add(new GpuInstanceData
+            batch.Add(new GpuInstanceData
             {
                 Row0 = new Vector4(matrix.m00, matrix.m01, matrix.m02, matrix.m03),
                 Row1 = new Vector4(matrix.m10, matrix.m11, matrix.m12, matrix.m13),
@@ -1802,7 +2029,7 @@ namespace NOVISR.Rendering
             descs.Clear();
             int total = 0;
             for (int i = 0; i < _activeIndirectBatches.Count; i++)
-                total += _activeIndirectBatches[i].Instances.Count;
+                total += _activeIndirectBatches[i].Count;
 
             if (total <= 0)
                 return 0;
@@ -1814,7 +2041,7 @@ namespace NOVISR.Rendering
             for (int b = 0; b < _activeIndirectBatches.Count; b++)
             {
                 IndirectBatch batch = _activeIndirectBatches[b];
-                int count = batch.Instances.Count;
+                int count = batch.Count;
                 if (count <= 0)
                     continue;
 
@@ -1830,6 +2057,7 @@ namespace NOVISR.Rendering
                     continue;
                 }
 
+                batch.EnsureMetadata(batch.Mesh, batch.Submesh);
                 uint batchIdx = (uint)descs.Count;
                 descs.Add(new IndirectBatchDesc
                 {
@@ -1838,9 +2066,13 @@ namespace NOVISR.Rendering
                     DoubleSided = batch.DoubleSided,
                     BaseOffset = offset,
                     Count = count,
+                    IndexCount = batch.IndexCount,
+                    IndexStart = batch.IndexStart,
+                    BaseVertex = batch.BaseVertex,
+                    Bounds = batch.Bounds,
                 });
 
-                batch.Instances.CopyTo(0, instancesBuffer, offset, count);
+                Array.Copy(batch.Instances, 0, instancesBuffer, offset, count);
                 for (int k = 0; k < count; k++)
                     instancesBuffer[offset + k].BatchIndex = batchIdx;
                 offset += count;
@@ -1850,7 +2082,7 @@ namespace NOVISR.Rendering
         }
 
         private void AddPart(
-            SolidPart part,
+            ref SolidPart part,
             VisrCategory category,
             in Matrix4x4 matrix,
             bool unitOwned,
@@ -1858,7 +2090,7 @@ namespace NOVISR.Rendering
         {
             _partCount++;
 
-            if (part.Mesh == null)
+            if (!part.HasMesh)
             {
                 _directDraws.Add(new DirectDraw
                 {
@@ -1871,20 +2103,46 @@ namespace NOVISR.Rendering
                 return;
             }
 
-            AddToBatch(
-                _batches,
-                activeList,
-                new BatchKey(part.MeshId, part.Submesh, (int)category, unitOwned, part.DoubleSided),
-                part.Mesh,
-                part.Submesh,
-                part.SubmeshCount,
-                category,
-                matrix,
-                unitOwned,
-                part.DoubleSided);
+            Batch cached = part.DirectBatchRef as Batch;
+            if (cached != null && cached.Generation == _batchGeneration &&
+                part.DirectBatchCategory == (int)category)
+            {
+                cached.Add(matrix);
+                if (!cached.Active)
+                {
+                    cached.Active = true;
+                    activeList.Add(cached);
+                }
+                return;
+            }
+
+            BatchKey key = new BatchKey(part.MeshId, part.Submesh, (int)category, unitOwned, part.DoubleSided);
+            if (!_batches.TryGetValue(key, out Batch batch))
+            {
+                batch = new Batch
+                {
+                    Mesh = part.Mesh,
+                    Submesh = part.Submesh,
+                    SubmeshCount = part.SubmeshCount,
+                    Category = category,
+                    UnitOwned = unitOwned,
+                    DoubleSided = part.DoubleSided,
+                    Generation = _batchGeneration,
+                };
+                _batches.Add(key, batch);
+            }
+
+            part.DirectBatchRef = batch;
+            part.DirectBatchCategory = (int)category;
+            batch.Add(matrix);
+            if (!batch.Active)
+            {
+                batch.Active = true;
+                activeList.Add(batch);
+            }
         }
 
-        private static void AddToBatch(
+        private void AddToBatch(
             Dictionary<BatchKey, Batch> table,
             List<Batch> activeList,
             BatchKey key,
@@ -1906,11 +2164,12 @@ namespace NOVISR.Rendering
                     Category = category,
                     UnitOwned = unitOwned,
                     DoubleSided = doubleSided,
+                    Generation = _batchGeneration,
                 };
                 table.Add(key, batch);
             }
 
-            batch.Matrices.Add(matrix);
+            batch.Add(matrix);
 
             if (!batch.Active)
             {
@@ -2063,7 +2322,7 @@ namespace NOVISR.Rendering
                 return;
             }
 
-            int count = batch.Matrices.Count;
+            int count = batch.Count;
             if (count <= 0)
                 return;
 
@@ -2073,11 +2332,7 @@ namespace NOVISR.Rendering
                 return;
             }
 
-            if (batch.Buffer == null || batch.Buffer.Length < count)
-                batch.Buffer = new Matrix4x4[Mathf.NextPowerOfTwo(count)];
-
-            batch.Matrices.CopyTo(batch.Buffer, 0);
-            EmitInstanced(cmd, batch.Mesh, batch.Submesh, material, batch.Buffer, count);
+            EmitInstanced(cmd, batch.Mesh, batch.Submesh, material, batch.Matrices, count);
         }
 
         private void EmitInstanced(CommandBuffer cmd, Mesh mesh, int submesh, Material material, Matrix4x4[] buffer, int count)
@@ -2101,6 +2356,43 @@ namespace NOVISR.Rendering
         // ------------------------------------------------------------------
         // Diagnostics
         // ------------------------------------------------------------------
+
+#if NOVISR_DEV
+        internal void CapturePerfSample(ref VisrPerfSample sample)
+        {
+            sample.Visible = _visibleCount;
+            sample.Parts = _partCount;
+            sample.Entries = _entryCount;
+            sample.Batches = ActiveBatchCount;
+            sample.Direct = _directDraws.Count;
+            sample.IndirectBatches = _activeIndirectBatches.Count;
+            sample.IndirectInstances = _indirectInstanceCount;
+            sample.AlwaysStatics = _alwaysStatics.Count;
+            sample.AlwaysUnitGroups = _alwaysUnitGroups.Count;
+
+            sample.SkipDisabled = _skipDisabled;
+            sample.SkipInactive = _skipInactive;
+            sample.SkipLayer = _skipLayer;
+            sample.SkipCockpit = _skipCockpit;
+            sample.SkipOtherLod = _skipLodOtherLevel;
+            sample.SkipFrustum = _skipFrustum;
+            sample.SkipSmallStatic = _skipSmallStatic;
+            sample.SkipSmallUnit = _skipSmallUnit;
+            sample.SkipDistance = _skipDistance;
+            sample.SkipCone = _skipCone;
+            sample.LodGroups = _lodGroupCount;
+            sample.LodPartialGroups = _lodPartialGroups;
+            sample.BuildSetupMs = _devBuildSetupMs;
+            sample.BuildIndexMs = _devBuildIndexMs;
+            sample.BuildTerrainMs = _devBuildTerrainMs;
+            sample.BuildStaticMs = _devBuildStaticMs;
+            sample.BuildUnitGroupsMs = _devBuildUnitGroupsMs;
+
+            sample.GridCellsTested = _terrainGrid.LastCellsTested + _staticGrid.LastCellsTested + _unitGroupGrid.LastCellsTested;
+            sample.GridCellsHit = _terrainGrid.LastCellsHit + _staticGrid.LastCellsHit + _unitGroupGrid.LastCellsHit;
+            sample.GridItemsVisited = _terrainGrid.LastItemsVisited + _staticGrid.LastItemsVisited + _unitGroupGrid.LastItemsVisited;
+        }
+#endif
 
         internal string FormatCategoryCounts()
         {

@@ -33,6 +33,13 @@ namespace NOVISR
 
             Settings = new VisrConfig(base.Config);
             State = new VisrState();
+#if NOVISR_DEV
+            State.Changed += active =>
+            {
+                if (active)
+                    VisrPerfMonitor.ResetSession();
+            };
+#endif
             Registry = new TargetRegistry();
             Renderer = new VisrRenderer(Settings, State, Registry);
             MultiplayerGuard.Bind(Settings);

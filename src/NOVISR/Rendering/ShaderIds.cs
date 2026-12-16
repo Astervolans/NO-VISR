@@ -49,6 +49,8 @@ namespace NOVISR.Rendering
         internal static readonly int SrcBlend = Shader.PropertyToID("_SrcBlend");
         internal static readonly int DstBlend = Shader.PropertyToID("_DstBlend");
         internal static readonly int DebugMode = Shader.PropertyToID("_DebugMode");
+        internal static readonly int DebugCullRect = Shader.PropertyToID("_DebugCullRect");
+        internal static readonly int DebugCullRectEnabled = Shader.PropertyToID("_DebugCullRectEnabled");
 
         internal static readonly int CatOutline = Shader.PropertyToID("_CatOutline");
         internal static readonly int CatFill = Shader.PropertyToID("_CatFill");

@@ -25,11 +25,13 @@ namespace NOVISR.Rendering
     {
         private const float FarSentinel = 1000000f;
         private const float MaskSchemaVersion = 7f;
+        private const int HiZMinVisibleParts = 256;
 
         private static readonly string[] RequiredCompositeProperties =
         {
             "_VisrMask", "_VisrDepth", "_VisrCockpitMask", "_SkyDepth", "_MaskSchema",
             "_SrcBlend", "_DstBlend", "_DebugMode",
+            "_DebugCullRect", "_DebugCullRectEnabled",
             "_OutlineWidth", "_CoastOutlineColor",
             "_NoiseEnabled", "_NoiseStrength", "_NoiseTime",
             "_CenterLimitEnabled", "_CenterLimitHalfAngle", "_CenterLimitFeather",
@@ -55,7 +57,6 @@ namespace NOVISR.Rendering
         private Material _cockpitMaskMaterial;
         private Material _cockpitMaskMaterialCullOff;
         private Material _compositeMaterial;
-        private Material[] _maskMaterials;
         private HiZCuller _hiZCuller;
         private readonly List<IndirectBatchDesc> _indirectDescs = new List<IndirectBatchDesc>(512);
         private GpuInstanceData[] _indirectInstancesCpu;
@@ -81,6 +82,33 @@ namespace NOVISR.Rendering
         private int _lastCockpitSeenFrame = -100;
         private int _cockpitMaskClearedFrame = -100;
         private int _cockpitMaskDrawnFrame = -100;
+        private int _maskDrawnFrame = -1;
+        private int _maskScissorFrame = -1;
+        private bool _maskScissorUsed;
+        private Rect _maskScissorRect;
+        private int _callbackFrame = -1;
+        private Camera _cachedMainCamera;
+        private bool _cachedCockpitMode;
+        private UniversalAdditionalCameraData _mainCameraData;
+        private Camera _mainCameraDataCamera;
+        private UniversalAdditionalCameraData _cockpitCameraData;
+        private Camera _cockpitCameraDataCamera;
+        private int _hiddenUnitFrame = -1;
+        private Unit _cachedHiddenUnit;
+        private int _appliedConfigVersion = -1;
+        private RenderTexture _appliedMaskTexture;
+        private RenderTexture _appliedDepthTexture;
+        private Texture _appliedCockpitMaskTexture;
+        private float _appliedNoiseTime = float.NaN;
+        private float _appliedCenterFov = float.NaN;
+        private float _appliedCenterAspect = float.NaN;
+        private bool _appliedCockpitActive;
+        private float _appliedCockpitOpacity = float.NaN;
+        private float _appliedCockpitYFlip = float.NaN;
+        private Texture2D _blackTexture;
+        private readonly bool _graphicsUVStartsAtTop = SystemInfo.graphicsUVStartsAtTop;
+        private Rect _debugCullRect;
+        private bool _debugCullRectValid;
         private float _lastErrorTime;
 
         internal TargetRegistry Registry => _registry;
@@ -89,6 +117,8 @@ namespace NOVISR.Rendering
         internal Palette Palette => _palette;
         internal VisrTargets Targets => _targets;
         internal FrameBatcher Batcher => _batcher;
+        internal Rect DebugCullRect => _debugCullRect;
+        internal bool DebugCullRectValid => _debugCullRectValid;
 
 #if NOVISR_DEV
         internal MaskReadback CreateMaskReadback()
@@ -114,7 +144,8 @@ namespace NOVISR.Rendering
                 RenderTexture.active = previous;
                 RenderTexture.ReleaseTemporary(temporary);
 
-                Color32[] pixels = texture.GetPixels32();
+                Color32[] pixels = new Color32[width * height];
+                texture.GetRawTextureData<Color32>().CopyTo(pixels);
                 UnityEngine.Object.Destroy(texture);
 
                 return new MaskReadback(width, height, pixels);
@@ -195,15 +226,6 @@ namespace NOVISR.Rendering
             _cockpitMaskMaterialCullOff.SetFloat(ShaderIds.Cull, (float)CullMode.Off);
             _cockpitMaskMaterialCullOff.enableInstancing = true;
 
-            _maskMaterials = new Material[(int)VisrCategory.Count];
-            for (int i = 0; i < _maskMaterials.Length; i++)
-            {
-                Material material = NewMaterial(_bundle.MaskShader, "NOVISR Mask " + (VisrCategory)i);
-                material.SetFloat(ShaderIds.MaskValue, i / 255f);
-                material.enableInstancing = true;
-                _maskMaterials[i] = material;
-            }
-
             _compositeMaterial = NewMaterial(_bundle.CompositeShader, "NOVISR Composite");
             if (!ValidateCompositeMaterial())
             {
@@ -214,6 +236,7 @@ namespace NOVISR.Rendering
 
             _fullscreenQuad = CreateFullscreenQuad(flipV: false);
             _fullscreenQuadFlipped = CreateFullscreenQuad(flipV: true);
+            _blackTexture = Texture2D.blackTexture;
 
             if (_bundle.SupportsHiZ)
             {
@@ -307,11 +330,21 @@ namespace NOVISR.Rendering
                 if (!_config.Enabled.Value || !_state.Active)
                     return;
 
-                Camera main = FindMainCamera();
+                int frame = Time.frameCount;
+                if (_callbackFrame != frame)
+                {
+                    _callbackFrame = frame;
+                    _cachedMainCamera = FindMainCamera();
+                    _cachedCockpitMode = IsCockpitMode();
+                }
+
+                Camera main = _cachedMainCamera;
                 if (main == null)
                     return;
 
-                bool cockpitMode = IsCockpitMode();
+                bool cockpitMode = _cachedCockpitMode;
+                if (camera != main && !cockpitMode)
+                    return;
 #if NOVISR_DEV
                 bool useCockpitMask = cockpitMode && !Diag.MaskDebug;
 #else
@@ -320,12 +353,27 @@ namespace NOVISR.Rendering
 
                 if (camera == main)
                 {
-                    UniversalAdditionalCameraData data = camera.GetUniversalAdditionalCameraData();
+                    if (_mainCameraDataCamera != camera)
+                    {
+                        _mainCameraDataCamera = camera;
+                        _mainCameraData = camera.GetUniversalAdditionalCameraData();
+                    }
+                    UniversalAdditionalCameraData data = _mainCameraData;
                     if (data == null || data.renderType != CameraRenderType.Base || data.scriptableRenderer == null)
                         return;
 
-                    _registry.Tick(true, camera);
+                    if (_lastEnqueueFrame == frame)
+                        return;
+                    _lastEnqueueFrame = frame;
 
+#if NOVISR_DEV
+                    VisrPerfMonitor.BeginFrame(frame, Time.unscaledTime, Time.unscaledDeltaTime * 1000f);
+                    long tickStart = Stopwatch.GetTimestamp();
+#endif
+                    _registry.Tick(true, camera);
+#if NOVISR_DEV
+                    VisrPerfMonitor.RecordTick((Stopwatch.GetTimestamp() - tickStart) * 1000.0 / Stopwatch.Frequency);
+#endif
                     if (!_registry.HasAnyTargets)
                     {
                         if (!_loggedNoTargets)
@@ -337,13 +385,9 @@ namespace NOVISR.Rendering
                     }
 
                     _loggedNoTargets = false;
-                    if (_lastEnqueueFrame == Time.frameCount)
-                        return;
-
-                    _lastEnqueueFrame = Time.frameCount;
                     data.scriptableRenderer.EnqueuePass(_maskPass);
 
-                    bool deferCompositeToCockpitCam = cockpitMode && _lastCockpitSeenFrame >= Time.frameCount - 2;
+                    bool deferCompositeToCockpitCam = cockpitMode && _lastCockpitSeenFrame >= frame - 2;
                     // When the composite runs on the separate cockpit camera, scissoring
                     // the main-camera mask pass with the main aspect could clip pixels the
                     // cockpit composite still reads. Keep the mask pass full-screen there.
@@ -353,7 +397,7 @@ namespace NOVISR.Rendering
                         if (useCockpitMask && (camera.cullingMask & (1 << PhysicsLayers.Cockpit)) != 0)
                             data.scriptableRenderer.EnqueuePass(_cockpitMaskPass);
 
-                        _lastMainCompositeFrame = Time.frameCount;
+                        _lastMainCompositeFrame = frame;
                         data.scriptableRenderer.EnqueuePass(_compositePass);
                     }
 
@@ -362,25 +406,30 @@ namespace NOVISR.Rendering
 
                 if (cockpitMode && _registry.HasAnyTargets && IsCockpitCamera(camera, main))
                 {
-                    UniversalAdditionalCameraData cockpitData = camera.GetUniversalAdditionalCameraData();
+                    if (_cockpitCameraDataCamera != camera)
+                    {
+                        _cockpitCameraDataCamera = camera;
+                        _cockpitCameraData = camera.GetUniversalAdditionalCameraData();
+                    }
+                    UniversalAdditionalCameraData cockpitData = _cockpitCameraData;
                     if (cockpitData == null || cockpitData.scriptableRenderer == null)
                         return;
 
-                    _lastCockpitSeenFrame = Time.frameCount;
+                    _lastCockpitSeenFrame = frame;
                     if (!_loggedCockpitCam)
                     {
                         _loggedCockpitCam = true;
                         Log.Always("VISR cockpit camera hooked: '" + camera.name + "' (" + cockpitData.renderType + ").");
                     }
 
-                    if (_lastCockpitEnqueueFrame == Time.frameCount)
+                    if (_lastCockpitEnqueueFrame == frame)
                         return;
 
-                    _lastCockpitEnqueueFrame = Time.frameCount;
+                    _lastCockpitEnqueueFrame = frame;
                     if (useCockpitMask)
                         cockpitData.scriptableRenderer.EnqueuePass(_cockpitMaskPass);
 
-                    if (_lastMainCompositeFrame != Time.frameCount)
+                    if (_lastMainCompositeFrame != frame)
                         cockpitData.scriptableRenderer.EnqueuePass(_compositePass);
                 }
             }
@@ -434,6 +483,11 @@ namespace NOVISR.Rendering
             }
         }
 
+        private bool CachedCockpitMode()
+        {
+            return _callbackFrame == Time.frameCount ? _cachedCockpitMode : IsCockpitMode();
+        }
+
         private bool IsCockpitSeeThroughActive()
         {
             return _config.CenterLimitEnabled.Value &&
@@ -442,7 +496,7 @@ namespace NOVISR.Rendering
                    !Diag.MaskDebug &&
 #endif
                    _config.CenterLimitCockpitOpacity.Value > 0.001f &&
-                   IsCockpitMode();
+                   CachedCockpitMode();
         }
 
 #if NOVISR_DEV
@@ -501,6 +555,17 @@ namespace NOVISR.Rendering
             }
         }
 
+        private Unit GetCockpitHiddenUnitCached()
+        {
+            int frame = Time.frameCount;
+            if (_hiddenUnitFrame != frame)
+            {
+                _hiddenUnitFrame = frame;
+                _cachedHiddenUnit = GetCockpitHiddenUnit();
+            }
+            return _cachedHiddenUnit;
+        }
+
         private bool ShouldRender()
         {
             return _ready && _state.Active && _config.Enabled.Value && _registry.HasAnyTargets;
@@ -532,7 +597,6 @@ namespace NOVISR.Rendering
                     _batcher.Reset();
                 }
 
-                _palette.Refresh(_config);
                 _maskCameraFov = camera.fieldOfView;
 
 #if NOVISR_DEV
@@ -540,12 +604,16 @@ namespace NOVISR.Rendering
 #else
                 const bool maskDebug = false;
 #endif
-                bool cockpitMode = IsCockpitMode();
+                bool cockpitMode = CachedCockpitMode();
                 bool useCockpitMask = cockpitMode && !maskDebug;
                 bool collectCockpit = useCockpitMask || (maskDebug && _config.CenterLimitCockpitOverlay.Value && cockpitMode);
+                // Use the previous frame's part count to decide whether the Hi-Z
+                // compute pyramid is worth its fixed cost. Both paths render the
+                // same visible targets; sparse scenes skip the compute/upload work.
                 bool useHiZ = _config.HiZOcclusionCulling.Value &&
                               _hiZCuller != null &&
                               _depthIndirectMaterial != null &&
+                              _batcher.DrawnPartCount >= HiZMinVisibleParts &&
 #if NOVISR_DEV
                               !(maskDebug && Diag.ForceUnits) &&
                               !(maskDebug && Diag.MaskAll) &&
@@ -556,6 +624,14 @@ namespace NOVISR.Rendering
 #if NOVISR_DEV
                 allowScissor = !maskDebug && !Diag.MaskAll && !Diag.ForceUnits;
 #endif
+                bool ignoreUnityVisibility = false;
+#if NOVISR_DEV
+                ignoreUnityVisibility = maskDebug && Diag.MaskAll;
+#endif
+                bool useDrawRenderersLane = _registry.StaticDrawRenderersCount > 0 && !ignoreUnityVisibility;
+                IReadOnlyList<TargetEntry> staticEntries = useDrawRenderersLane
+                    ? _registry.FallbackStatics
+                    : _registry.Statics;
                 float maskAspect = descriptor.height > 0
                     ? (float)descriptor.width / descriptor.height
                     : 1f;
@@ -566,17 +642,14 @@ namespace NOVISR.Rendering
                                           _maskCameraFov, maskAspect,
                                           _targets.Width, _targets.Height,
                                           out maskScissor);
+                int frame = Time.frameCount;
 
 #if NOVISR_DEV
-                long t0 = maskDebug ? Stopwatch.GetTimestamp() : 0L;
+                long t0 = Stopwatch.GetTimestamp();
 #endif
-                _batcher.Build(_registry, camera, _targets.Height, GetCockpitHiddenUnit(),
+                _batcher.Build(_registry, staticEntries, camera, _targets.Height, GetCockpitHiddenUnitCached(),
                     _config,
-#if NOVISR_DEV
-                    maskDebug && Diag.MaskAll,
-#else
-                    false,
-#endif
+                    ignoreUnityVisibility,
                     maskDebug,
                     collectCockpit,
                     useHiZ);
@@ -586,7 +659,7 @@ namespace NOVISR.Rendering
                 if (useHiZ && _batcher.IndirectBatchCount == 0)
                     useHiZ = false;
 #if NOVISR_DEV
-                long t1 = maskDebug ? Stopwatch.GetTimestamp() : 0L;
+                long t1 = Stopwatch.GetTimestamp();
 #endif
                 _maskYFlipped = renderingData.cameraData.IsCameraProjectionMatrixFlipped();
 
@@ -594,18 +667,55 @@ namespace NOVISR.Rendering
                 long t2 = 0L;
                 long t3 = 0L;
 #endif
+                CommandBuffer setupCmd = CommandBufferPool.Get("NOVISR Mask Setup");
+                try
+                {
+                    PrepareDepthPass(setupCmd, useConeScissor, maskScissor, useHiZ);
+                    context.ExecuteCommandBuffer(setupCmd);
+                }
+                finally
+                {
+                    CommandBufferPool.Release(setupCmd);
+                }
+
+#if NOVISR_DEV
+                long drawRenderersStart = Stopwatch.GetTimestamp();
+#endif
+                if (useDrawRenderersLane)
+                {
+                    StaticDrawRenderers.Draw(
+                        context,
+                        renderingData.cullResults,
+                        camera,
+                        _registry.DrawRenderersActiveGroupMask,
+                        _depthMaterials,
+                        _depthMaterialsCullOff);
+                }
+#if NOVISR_DEV
+                double drawRenderersMs = (Stopwatch.GetTimestamp() - drawRenderersStart) * 1000.0 / Stopwatch.Frequency;
+#endif
+
                 CommandBuffer cmd = CommandBufferPool.Get("NOVISR Mask");
                 try
                 {
-                    RenderDepthPrepass(cmd, camera, useHiZ, maskDebug, useConeScissor, maskScissor);
+#if NOVISR_DEV
+                    bool hiZDebugStats = maskDebug || VisrPerfMonitor.AlwaysCaptureGpuStats;
+#else
+                    const bool hiZDebugStats = false;
+#endif
+                    RenderDepthPrepass(cmd, camera, useHiZ, hiZDebugStats, useConeScissor, maskScissor);
                     RenderMask(cmd, camera, renderer);
                     RenderCockpitUnitMask(cmd, camera, renderer, useCockpitMask);
 #if NOVISR_DEV
-                    t2 = maskDebug ? Stopwatch.GetTimestamp() : 0L;
+                    t2 = Stopwatch.GetTimestamp();
 #endif
                     context.ExecuteCommandBuffer(cmd);
+                    _maskDrawnFrame = frame;
+                    _maskScissorFrame = frame;
+                    _maskScissorUsed = useConeScissor;
+                    _maskScissorRect = maskScissor;
 #if NOVISR_DEV
-                    t3 = maskDebug ? Stopwatch.GetTimestamp() : 0L;
+                    t3 = Stopwatch.GetTimestamp();
 #endif
                 }
                 finally
@@ -613,23 +723,42 @@ namespace NOVISR.Rendering
                     CommandBufferPool.Release(cmd);
                 }
 
+#if NOVISR_DEV
+                double msScale = 1000.0 / Stopwatch.Frequency;
+                double buildMs = (t1 - t0) * msScale;
+                double recordMs = (t2 - t1) * msScale;
+                double execMs = (t3 - t2) * msScale;
+                VisrPerfMonitor.RecordMaskTimings(buildMs, recordMs, execMs);
+                VisrPerfMonitor.RecordDrawRenderers(drawRenderersMs);
+                ref VisrPerfSample sample = ref VisrPerfMonitor.CurrentSample;
+                _batcher.CapturePerfSample(ref sample);
+                _registry.CapturePerfSample(ref sample);
+                sample.Cockpit = cockpitMode;
+                sample.MaskDebug = maskDebug;
+                sample.HiZ = useHiZ;
+                sample.Width = _targets.Width;
+                sample.Height = _targets.Height;
+                if (_hiZCuller != null)
+                {
+                    sample.HiZVisible = _hiZCuller.LastDebugVisible;
+                    sample.HiZOccluded = _hiZCuller.LastDebugOccluded;
+                }
+#endif
+
                 if (!_loggedFirstFrame)
                 {
                     _loggedFirstFrame = true;
                     Log.Always(string.Format(
-                        "VISR first mask: visible={0}, parts={1}, batches={2}, direct={3}, rt={4}x{5}, map='{6}'.",
+                        "VISR first mask: visible={0}, parts={1}, batches={2}, direct={3}, rt={4}x{5}, map='{6}', staticDrawRenderers={7}, staticFallback={8}, staticGroups=0x{9:X}.",
                         _batcher.VisibleCount, _batcher.DrawnPartCount, _batcher.ActiveBatchCount,
-                        _batcher.SkinnedCount, _targets.Width, _targets.Height, _registry.MapName));
+                        _batcher.SkinnedCount, _targets.Width, _targets.Height, _registry.MapName,
+                        _registry.StaticDrawRenderersCount, _registry.StaticDrawFallbackCount,
+                        _registry.DrawRenderersActiveGroupMask));
                 }
 
 #if NOVISR_DEV
                 if (maskDebug && Time.frameCount % 120 == 0)
                 {
-                    double msScale = 1000.0 / Stopwatch.Frequency;
-                    double buildMs = (t1 - t0) * msScale;
-                    double recordMs = (t2 - t1) * msScale;
-                    double execMs = (t3 - t2) * msScale;
-
                     Log.Always(string.Format(
                         "VISR mask debug: mode={0}, fov={1:F0}, visible={2}, parts={3}, batches={4}, direct={5}, cockpitParts={6}, entries={7}; cpu(ms): build={8:F2}, record={9:F2}, exec={10:F2}; registry: terrain={11}, props={12}, unitEntries={13}, unitGroups={14}; byCat={15}.",
                         cockpitMode ? "cockpit" : "ext", camera.fieldOfView,
@@ -674,13 +803,7 @@ namespace NOVISR.Rendering
             return count;
         }
 
-        private void RenderDepthPrepass(
-            CommandBuffer cmd,
-            Camera camera,
-            bool useHiZ,
-            bool enableDebugStats,
-            bool useConeScissor,
-            Rect coneScissor)
+        private void PrepareDepthPass(CommandBuffer cmd, bool useConeScissor, Rect coneScissor, bool useHiZ)
         {
             // The composite only reads inside the center cone, so without Hi-Z the
             // clears can be limited to that scissor too. With Hi-Z the pyramid still
@@ -707,6 +830,21 @@ namespace NOVISR.Rendering
             // Composite only reads mask/depth inside the center cone. Scissoring the
             // mask pass to the cone's screen-space bounding box (plus outline margin)
             // is pixel-identical for every pixel the composite can emit.
+            if (useConeScissor)
+                cmd.EnableScissorRect(coneScissor);
+        }
+
+        private void RenderDepthPrepass(
+            CommandBuffer cmd,
+            Camera camera,
+            bool useHiZ,
+            bool enableDebugStats,
+            bool useConeScissor,
+            Rect coneScissor)
+        {
+            _mrtColors[0] = _targets.Depth.colorBuffer;
+            _mrtColors[1] = _targets.Mask.colorBuffer;
+            cmd.SetRenderTarget(_mrtColors, _targets.Depth.depthBuffer);
             if (useConeScissor)
                 cmd.EnableScissorRect(coneScissor);
 
@@ -763,7 +901,7 @@ namespace NOVISR.Rendering
             if (mesh == null)
                 return;
 
-            int submeshCount = mesh.subMeshCount;
+            int submeshCount = _registry.Water.SubMeshCount;
             for (int i = 0; i < submeshCount; i++)
                 cmd.DrawMesh(mesh, matrix, material, i, 0);
         }
@@ -929,10 +1067,30 @@ namespace NOVISR.Rendering
                 if (camera == null)
                     return;
 
+                int frame = Time.frameCount;
+                if (_maskDrawnFrame != frame)
+                    return;
+
+#if NOVISR_DEV
+                long compositeStart = Stopwatch.GetTimestamp();
+#endif
                 RenderTextureDescriptor descriptor = renderingData.cameraData.cameraTargetDescriptor;
                 float aspect = descriptor.height > 0
                     ? (float)descriptor.width / descriptor.height
                     : Mathf.Max(0.1f, camera.aspect);
+#if NOVISR_DEV
+                _debugCullRectValid = false;
+                _debugCullRect = default;
+                if (Diag.MaskDebug && _config.CenterLimitEnabled.Value && _maskPassConeScissorAllowed &&
+                    TryGetCenterConeScissorRect(
+                        _maskCameraFov, aspect,
+                        descriptor.width, descriptor.height,
+                        out Rect debugCullRect))
+                {
+                    _debugCullRectValid = true;
+                    _debugCullRect = debugCullRect;
+                }
+#endif
                 ApplyCompositeProperties(aspect);
 
                 bool allowScissor = true;
@@ -940,11 +1098,23 @@ namespace NOVISR.Rendering
                 allowScissor = !Diag.MaskDebug && !Diag.MaskAll && !Diag.ForceUnits;
 #endif
                 Rect compositeScissor = default;
-                bool useConeScissor = allowScissor &&
-                                      TryGetCenterConeScissorRect(
-                                          _maskCameraFov, aspect,
-                                          descriptor.width, descriptor.height,
-                                          out compositeScissor);
+                bool useConeScissor = false;
+                if (allowScissor)
+                {
+                    if (_maskScissorFrame == frame && _maskScissorUsed)
+                    {
+                        // Reuse the exact rectangle the mask pass was scissored to.
+                        useConeScissor = true;
+                        compositeScissor = _maskScissorRect;
+                    }
+                    else
+                    {
+                        useConeScissor = TryGetCenterConeScissorRect(
+                            _maskCameraFov, aspect,
+                            descriptor.width, descriptor.height,
+                            out compositeScissor);
+                    }
+                }
 
                 CommandBuffer cmd = CommandBufferPool.Get("NOVISR Composite");
                 try
@@ -953,7 +1123,7 @@ namespace NOVISR.Rendering
                     cmd.SetRenderTarget(color);
 
                     bool compositeYFlipped = renderingData.cameraData.IsCameraProjectionMatrixFlipped();
-                    bool flipV = SystemInfo.graphicsUVStartsAtTop && (_maskYFlipped == compositeYFlipped);
+                    bool flipV = _graphicsUVStartsAtTop && (_maskYFlipped == compositeYFlipped);
                     Mesh quad = flipV ? _fullscreenQuadFlipped : _fullscreenQuad;
 
                     if (useConeScissor)
@@ -967,6 +1137,9 @@ namespace NOVISR.Rendering
                 {
                     CommandBufferPool.Release(cmd);
                 }
+#if NOVISR_DEV
+                VisrPerfMonitor.RecordComposite((Stopwatch.GetTimestamp() - compositeStart) * 1000.0 / Stopwatch.Frequency);
+#endif
             }
             catch (Exception e)
             {
@@ -1027,41 +1200,74 @@ namespace NOVISR.Rendering
         private void ApplyCompositeProperties(float aspect)
         {
             Material material = _compositeMaterial;
+            int configVersion = _config.Version;
+            if (_appliedConfigVersion != configVersion)
+            {
+                _appliedConfigVersion = configVersion;
+                _palette.Refresh(_config);
 
-            material.SetTexture(ShaderIds.VisrMask, _targets.Mask);
-            material.SetTexture(ShaderIds.VisrDepth, _targets.Depth);
-            material.SetFloat(ShaderIds.SkyDepth, VisrTuning.SkyDepth);
-            material.SetFloat(ShaderIds.MaskSchema, MaskSchemaVersion);
-
+                material.SetFloat(ShaderIds.SkyDepth, VisrTuning.SkyDepth);
+                material.SetFloat(ShaderIds.MaskSchema, MaskSchemaVersion);
 #if NOVISR_DEV
-            bool maskDebug = Diag.MaskDebug;
-            material.SetFloat(ShaderIds.DebugMode, maskDebug ? 1f : 0f);
-            material.SetFloat(ShaderIds.SrcBlend, (float)(maskDebug ? BlendMode.SrcAlpha : BlendMode.One));
+                bool maskDebug = Diag.MaskDebug;
+                material.SetFloat(ShaderIds.DebugMode, maskDebug ? 1f : 0f);
+                material.SetFloat(ShaderIds.SrcBlend, (float)(maskDebug ? BlendMode.SrcAlpha : BlendMode.One));
 #else
-            material.SetFloat(ShaderIds.DebugMode, 0f);
-            material.SetFloat(ShaderIds.SrcBlend, (float)BlendMode.One);
+                material.SetFloat(ShaderIds.DebugMode, 0f);
+                material.SetFloat(ShaderIds.SrcBlend, (float)BlendMode.One);
 #endif
-            material.SetFloat(ShaderIds.DstBlend, (float)BlendMode.OneMinusSrcAlpha);
+                material.SetFloat(ShaderIds.DstBlend, (float)BlendMode.OneMinusSrcAlpha);
+                material.SetVectorArray(ShaderIds.CatOutline, _palette.Outlines);
+                material.SetVectorArray(ShaderIds.CatFill, _palette.Fills);
+                material.SetColor(ShaderIds.CoastOutlineColor, _palette.CoastOutline);
+                material.SetFloat(ShaderIds.OutlineWidth, _palette.Width);
 
-            material.SetVectorArray(ShaderIds.CatOutline, _palette.Outlines);
-            material.SetVectorArray(ShaderIds.CatFill, _palette.Fills);
-            material.SetColor(ShaderIds.CoastOutlineColor, _palette.CoastOutline);
-            material.SetFloat(ShaderIds.OutlineWidth, _palette.Width);
+                material.SetFloat(ShaderIds.NoiseEnabled, _config.NoiseEnabled.Value ? 1f : 0f);
+                material.SetFloat(ShaderIds.NoiseStrength, Mathf.Clamp01(_config.NoiseStrength.Value));
+                material.SetFloat(ShaderIds.CenterLimitEnabled, _config.CenterLimitEnabled.Value ? 1f : 0f);
+                float halfAngleDegrees = Mathf.Clamp(_config.CenterLimitAngle.Value, 1f, 180f) * 0.5f;
+                material.SetFloat(ShaderIds.CenterLimitHalfAngle, halfAngleDegrees * Mathf.Deg2Rad);
+                material.SetFloat(ShaderIds.CenterLimitFeather, VisrTuning.CenterLimitFeatherDegrees * Mathf.Deg2Rad);
+            }
 
-            material.SetFloat(ShaderIds.NoiseEnabled, _config.NoiseEnabled.Value ? 1f : 0f);
-            material.SetFloat(ShaderIds.NoiseStrength, Mathf.Clamp01(_config.NoiseStrength.Value));
-            material.SetFloat(ShaderIds.NoiseTime,
-                Mathf.Repeat(Time.unscaledTime * VisrTuning.NoiseFrameRate, 4096f));
+            if (!ReferenceEquals(_appliedMaskTexture, _targets.Mask))
+            {
+                _appliedMaskTexture = _targets.Mask;
+                material.SetTexture(ShaderIds.VisrMask, _appliedMaskTexture);
+            }
 
-            material.SetFloat(ShaderIds.CenterLimitEnabled, _config.CenterLimitEnabled.Value ? 1f : 0f);
-            float halfAngleDegrees = Mathf.Clamp(_config.CenterLimitAngle.Value, 1f, 180f) * 0.5f;
-            material.SetFloat(ShaderIds.CenterLimitHalfAngle, halfAngleDegrees * Mathf.Deg2Rad);
-            material.SetFloat(ShaderIds.CenterLimitFeather, VisrTuning.CenterLimitFeatherDegrees * Mathf.Deg2Rad);
-            material.SetFloat(ShaderIds.CenterLimitTanHalfFovY,
-                Mathf.Tan(Mathf.Clamp(_maskCameraFov, 1f, 179f) * 0.5f * Mathf.Deg2Rad));
-            material.SetFloat(ShaderIds.CenterLimitAspect, Mathf.Max(0.1f, aspect));
+            if (!ReferenceEquals(_appliedDepthTexture, _targets.Depth))
+            {
+                _appliedDepthTexture = _targets.Depth;
+                material.SetTexture(ShaderIds.VisrDepth, _appliedDepthTexture);
+            }
 
-            bool cockpitMaskActive = IsCockpitMode() &&
+            if (_config.NoiseEnabled.Value)
+            {
+                float noiseTime = Mathf.Repeat(Time.unscaledTime * VisrTuning.NoiseFrameRate, 4096f);
+                if (noiseTime != _appliedNoiseTime)
+                {
+                    _appliedNoiseTime = noiseTime;
+                    material.SetFloat(ShaderIds.NoiseTime, noiseTime);
+                }
+            }
+
+            float centerFov = Mathf.Clamp(_maskCameraFov, 1f, 179f);
+            float centerAspect = Mathf.Max(0.1f, aspect);
+            if (centerFov != _appliedCenterFov)
+            {
+                _appliedCenterFov = centerFov;
+                material.SetFloat(ShaderIds.CenterLimitTanHalfFovY,
+                    Mathf.Tan(centerFov * 0.5f * Mathf.Deg2Rad));
+            }
+
+            if (centerAspect != _appliedCenterAspect)
+            {
+                _appliedCenterAspect = centerAspect;
+                material.SetFloat(ShaderIds.CenterLimitAspect, centerAspect);
+            }
+
+            bool cockpitMaskActive = CachedCockpitMode() &&
 #if NOVISR_DEV
                                      !Diag.MaskDebug &&
 #endif
@@ -1072,18 +1278,80 @@ namespace NOVISR.Rendering
                 float cockpitOpacity = IsCockpitSeeThroughActive()
                     ? Mathf.Clamp01(_config.CenterLimitCockpitOpacity.Value)
                     : 0f;
-                material.SetFloat(ShaderIds.CockpitMaskActive, 1f);
-                material.SetTexture(ShaderIds.VisrCockpitMask, _targets.CockpitMask);
-                material.SetFloat(ShaderIds.CockpitOpacity, cockpitOpacity);
-                material.SetFloat(ShaderIds.CockpitMaskYFlip, (_cockpitYFlipped != _maskYFlipped) ? 1f : 0f);
+                if (!_appliedCockpitActive)
+                {
+                    _appliedCockpitActive = true;
+                    material.SetFloat(ShaderIds.CockpitMaskActive, 1f);
+                }
+
+                if (!ReferenceEquals(_appliedCockpitMaskTexture, _targets.CockpitMask))
+                {
+                    _appliedCockpitMaskTexture = _targets.CockpitMask;
+                    material.SetTexture(ShaderIds.VisrCockpitMask, _appliedCockpitMaskTexture);
+                }
+
+                if (cockpitOpacity != _appliedCockpitOpacity)
+                {
+                    _appliedCockpitOpacity = cockpitOpacity;
+                    material.SetFloat(ShaderIds.CockpitOpacity, cockpitOpacity);
+                }
+
+                float yFlip = (_cockpitYFlipped != _maskYFlipped) ? 1f : 0f;
+                if (yFlip != _appliedCockpitYFlip)
+                {
+                    _appliedCockpitYFlip = yFlip;
+                    material.SetFloat(ShaderIds.CockpitMaskYFlip, yFlip);
+                }
             }
             else
             {
-                material.SetFloat(ShaderIds.CockpitMaskActive, 0f);
-                material.SetTexture(ShaderIds.VisrCockpitMask, Texture2D.blackTexture);
-                material.SetFloat(ShaderIds.CockpitOpacity, 0f);
-                material.SetFloat(ShaderIds.CockpitMaskYFlip, 0f);
+                if (_appliedCockpitActive)
+                {
+                    _appliedCockpitActive = false;
+                    material.SetFloat(ShaderIds.CockpitMaskActive, 0f);
+                }
+
+                if (!ReferenceEquals(_appliedCockpitMaskTexture, _blackTexture))
+                {
+                    _appliedCockpitMaskTexture = _blackTexture;
+                    material.SetTexture(ShaderIds.VisrCockpitMask, _blackTexture);
+                }
+
+                if (_appliedCockpitOpacity != 0f)
+                {
+                    _appliedCockpitOpacity = 0f;
+                    material.SetFloat(ShaderIds.CockpitOpacity, 0f);
+                }
+
+                if (_appliedCockpitYFlip != 0f)
+                {
+                    _appliedCockpitYFlip = 0f;
+                    material.SetFloat(ShaderIds.CockpitMaskYFlip, 0f);
+                }
             }
+
+#if NOVISR_DEV
+            if (Diag.MaskDebug)
+            {
+                material.SetFloat(ShaderIds.DebugCullRectEnabled, _debugCullRectValid ? 1f : 0f);
+                if (_debugCullRectValid && _targets.Width > 0 && _targets.Height > 0)
+                {
+                    float invW = 1f / _targets.Width;
+                    float invH = 1f / _targets.Height;
+                    material.SetVector(ShaderIds.DebugCullRect, new Vector4(
+                        _debugCullRect.xMin * invW,
+                        _debugCullRect.yMin * invH,
+                        _debugCullRect.xMax * invW,
+                        _debugCullRect.yMax * invH));
+                }
+            }
+            else
+            {
+                material.SetFloat(ShaderIds.DebugCullRectEnabled, 0f);
+            }
+#else
+            material.SetFloat(ShaderIds.DebugCullRectEnabled, 0f);
+#endif
         }
 
         // ------------------------------------------------------------------
@@ -1142,13 +1410,6 @@ namespace NOVISR.Rendering
             {
                 _hiZCuller.Dispose();
                 _hiZCuller = null;
-            }
-
-            if (_maskMaterials != null)
-            {
-                for (int i = 0; i < _maskMaterials.Length; i++)
-                    DestroySafe(_maskMaterials[i]);
-                _maskMaterials = null;
             }
 
             _batcher.Reset();

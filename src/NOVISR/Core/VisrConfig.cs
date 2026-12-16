@@ -37,6 +37,9 @@ namespace NOVISR.Core
     /// </summary>
     internal sealed class VisrConfig
     {
+        private int _version = 1;
+        internal int Version => _version;
+
         // Recognized by BepInEx.ConfigurationManager via reflection for ordering and custom HSL drawing.
         private sealed class ConfigMetaTag
         {
@@ -135,6 +138,7 @@ namespace NOVISR.Core
         internal readonly ConfigEntry<bool> MaskAll;
         internal readonly ConfigEntry<bool> ForceUnits;
         internal readonly ConfigEntry<KeyboardShortcut> ExportUnitsKey;
+        internal readonly ConfigEntry<KeyboardShortcut> ExportPerfKey;
 #endif
 
         internal VisrConfig(ConfigFile file)
@@ -266,9 +270,12 @@ namespace NOVISR.Core
                 Desc("Diagnostic: redraw every unit-owned batch into the mask with ZTest Always.", 80));
             ExportUnitsKey = file.Bind("99. Debug", "ExportUnitsKey", new KeyboardShortcut(KeyCode.F8),
                 Desc("Write a complete unit dump (nearest first) to the plugin folder.", 70));
+            ExportPerfKey = file.Bind("99. Debug", "ExportPerfKey", new KeyboardShortcut(KeyCode.F9),
+                Desc("Write a performance report (CSV + summary) from the last ~30 seconds to the plugin folder.", 65));
 #endif
 
             MigratePerformanceDefaults(file);
+            file.SettingChanged += (sender, args) => _version++;
         }
 
         /// <summary>

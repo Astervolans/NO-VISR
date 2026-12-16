@@ -140,7 +140,13 @@ git checkout visual/NNNN
 - 代码重构但视觉未验收：打 `code/NNNN`，不要打 `visual/`。
 - `v0.x.y` 是发布版本，必须指向一个 `visual/` 基线或明确标注未验收。
 
-## 5. 诊断表
+## 5. GitHub Release 与版本号
+
+- **只有发布 GitHub Release 时才增加语义版本号**（`VisrInfo.Version` / csproj `<Version>`）；**内部构建、开发构建、测试构建只增加内部构建号**（`VisrInfo.BuildNumber`、`<FileVersion>` 最后一段、`InformationalVersion` 括号内数字）。
+- 发布顺序：更新 `VisrInfo` / csproj / `CHANGELOG.md` / README；若 shader 有改动先执行 `tools/build-shaders.ps1`；执行 `tools/build.ps1 -NoDeploy` 生成非开发版 `dist/`；将 `dist\NOVISR.dll` 与 `dist\novisr.shaders` 打包为 `NOVISR.zip`；提交并推送 `main`，打 `vX.Y.Z` 标签并创建 GitHub Release。
+- 详细规则见 `docs/06-build.md`「版本号规则」。
+
+## 6. 诊断表
 
 | 现象 | 优先检查 |
 | --- | --- |

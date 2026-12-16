@@ -73,8 +73,25 @@ namespace NOVISR.Core
         private static bool _savedDefaultChecked;
         private static bool _warnedFallback;
         private static bool _usingKeyCodeFallback;
+        private static bool _registrationLookupResolved;
 
-        internal static bool IsRegistered => _visrActionId >= 0 || (ReInput.isReady && ReInput.mapping.GetAction(ActionName) != null);
+        internal static bool IsRegistered
+        {
+            get
+            {
+                if (_visrActionId >= 0)
+                    return true;
+                if (!ReInput.isReady || _registrationLookupResolved)
+                    return false;
+
+                _registrationLookupResolved = true;
+                InputAction action = ReInput.mapping.GetAction(ActionName);
+                if (action == null)
+                    return false;
+                _visrActionId = action.id;
+                return true;
+            }
+        }
 
         internal static void InjectIntoUserData(InputManager_Base manager)
         {
@@ -347,8 +364,18 @@ namespace NOVISR.Core
                 try
                 {
                     Player player = GameManager.playerInput ?? ReInput.players.GetPlayer(0);
-                    if (player != null && player.GetButtonDown(ActionName))
-                        return true;
+                    if (player != null)
+                    {
+                        if (_visrActionId >= 0)
+                        {
+                            if (player.GetButtonDown(_visrActionId))
+                                return true;
+                        }
+                        else if (player.GetButtonDown(ActionName))
+                        {
+                            return true;
+                        }
+                    }
 
                     // The action is registered but this session has no binding for it, so
                     // the Rewired path can never fire. Honour the default K until the next

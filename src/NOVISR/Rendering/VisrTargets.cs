@@ -83,7 +83,11 @@ namespace NOVISR.Rendering
 
             HiZWidth = hiZW;
             HiZHeight = hiZH;
-            HiZMipCount = HiZ.mipmapCount;
+            // The tiny tail mips (below ~1/64 resolution) cost several dispatches
+            // and copies per frame but only help objects spanning nearly the whole
+            // screen. Clamping makes those cases use a slightly coarser (more
+            // conservative) mip instead of dispatching every remaining level.
+            HiZMipCount = Math.Min(HiZ.mipmapCount, 7);
             return HiZMipCount > 0;
         }
 

@@ -5,7 +5,11 @@ param(
     [string]$Output = "",
     # Development/test build: compiles the diagnostic surface (99. Debug, mask debug,
     # force-unit redraw, unit dump) and stages into dist-dev/ instead of dist/.
-    [switch]$Dev
+    [switch]$Dev,
+    # Skip copying the built plugin into the game directory.
+    [switch]$NoDeploy,
+    # Override the deploy folder (defaults to <GameDir>\BepInEx\plugins\NOVISR).
+    [string]$DeployDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -87,5 +91,30 @@ if (-not $Dev) {
     Write-Host "Wrote dist\SHA256SUMS."
 }
 
+# Deploy the built plugin into the game's BepInEx plugin folder. Enabled by default;
+# pass -NoDeploy for a build-only run or -DeployDir to target another folder.
+if (-not $NoDeploy) {
+    $target = if ($DeployDir) {
+        [System.IO.Path]::GetFullPath($DeployDir)
+    } else {
+        Join-Path $GameDir "BepInEx\plugins\NOVISR"
+    }
+
+    New-Item -ItemType Directory -Force -Path $target | Out-Null
+    foreach ($name in @("NOVISR.dll", "novisr.shaders")) {
+        $source = Join-Path $dist $name
+        if (-not (Test-Path $source)) {
+            throw "Deploy source missing: $source"
+        }
+        Copy-Item $source (Join-Path $target $name) -Force
+    }
+
+    Write-Host ""
+    Write-Host ("Deployed {0} build to {1}" -f $(if ($Dev) { "development (diagnostics included)" } else { "release" }), $target)
+} else {
+    Write-Host ""
+    Write-Host "Deploy skipped (-NoDeploy)."
+}
+
 Write-Host ""
-Write-Host "This script does NOT deploy to the game. Copy dist\ into BepInEx\plugins\NOVISR\ yourself."
+Write-Host "Done."

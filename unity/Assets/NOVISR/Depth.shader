@@ -18,6 +18,7 @@ Shader "Hidden/NOVISR/Depth"
         Pass
         {
             Name "NOVISR Depth"
+            Tags { "LightMode" = "NOVISRDepth" }
             ZTest LEqual
             ZWrite On
             Cull [_Cull]

@@ -21,12 +21,14 @@ namespace NOVISR.Targets
 
         private Mesh _mesh;
         private Transform _transform;
+        private int _subMeshCount = 1;
         private Mesh _proxyMesh;
         private bool _resolved;
         private bool _usingProxy;
         private string _sourceName;
 
         internal bool Available => _mesh != null || _proxyMesh != null;
+        internal int SubMeshCount => _proxyMesh == null && _mesh != null ? _subMeshCount : 1;
 
         internal string SourceName => _sourceName ?? "unresolved";
 
@@ -35,6 +37,7 @@ namespace NOVISR.Targets
             _resolved = false;
             _mesh = null;
             _transform = null;
+            _subMeshCount = 1;
             _sourceName = null;
         }
 
@@ -165,6 +168,7 @@ namespace NOVISR.Targets
 
             _mesh = filter.sharedMesh;
             _transform = renderer.transform;
+            _subMeshCount = Mathf.Max(1, _mesh.subMeshCount);
             _usingProxy = false;
             return true;
         }

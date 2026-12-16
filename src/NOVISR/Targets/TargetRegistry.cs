@@ -38,11 +38,14 @@ namespace NOVISR.Targets
     internal sealed class TargetRegistry
     {
         internal const float UnitRefreshInterval = 0.25f;
-        private const float HiddenUnitScanInterval = 5.0f;
-        private const float BuildingScanInterval = 10.0f;
-        private const float ContainerScanInterval = 10.0f;
+        private const float HiddenUnitScanInterval = 10.0f;
+        private const float BuildingScanInterval = 20.0f;
+        private const float ContainerScanInterval = 30.0f;
+        private const float SceneryScanInterval = 60.0f;
+        private const int StaticRuntimeValidationPerFrame = 64;
         private const float BuildingAirbaseCacheLifetime = 5.0f;
         private const float PostLoadVerifyDelay = 2.5f;
+        private const double UnitRefreshBudgetMs = 0.35;
 
         private struct BuildingAirbaseCache
         {
@@ -69,9 +72,15 @@ namespace NOVISR.Targets
         private readonly List<AirbaseStructure> _airbaseStructures = new List<AirbaseStructure>(256);
         private readonly HashSet<Renderer> _rendererSet = new HashSet<Renderer>();
         private readonly List<Renderer> _rendererList = new List<Renderer>(32);
+        private readonly List<Renderer> _rendererScratch = new List<Renderer>(32);
         private readonly List<MeshRenderer> _staticCandidates = new List<MeshRenderer>(2048);
+        private readonly List<MeshRenderer> _meshScratch = new List<MeshRenderer>(256);
         private readonly Dictionary<Component, float> _staticRadiusCache = new Dictionary<Component, float>(256);
         private readonly Dictionary<LODGroup, LodGroupInfo> _lodGroupCache = new Dictionary<LODGroup, LodGroupInfo>(256);
+        private readonly Dictionary<Building, Airbase> _buildingToAirbase =
+            new Dictionary<Building, Airbase>(256);
+        private readonly Dictionary<Airbase, VisrCategory> _airbaseCategoryScratch =
+            new Dictionary<Airbase, VisrCategory>(32);
 
         private LevelInfo _level;
         private MapSettings _map;
@@ -83,9 +92,10 @@ namespace NOVISR.Targets
         private float _nextHiddenUnitScan;
         private float _nextBuildingScan;
         private float _nextContainerScan;
+        private float _nextSceneryScan;
         private float _nextTerrainRetry;
         private float _postLoadVerifyAt = -1f;
-        private int _lastSceneRendererCount;
+        private int _lastMapRendererCount;
         private int _terrainCount;
         private int _staticCount;
         private Transform _originAnchor;
@@ -94,7 +104,27 @@ namespace NOVISR.Targets
         private readonly List<Unit> _cachedScenery = new List<Unit>(256);
         private int _staticVersion;
         private int _unitGroupVersion;
+        private int _staticUnitVersion;
         private bool _unitGroupListDirty = true;
+        private int _staticValidationCursor;
+
+        private readonly List<Unit> _refreshUnits = new List<Unit>(1024);
+        private readonly HashSet<Unit> _refreshQueued = new HashSet<Unit>();
+        private int _refreshCursor;
+        private bool _refreshCycleRunning;
+        private readonly List<TargetEntry> _fallbackStatics = new List<TargetEntry>(256);
+        private readonly int[] _drawRenderersGroupCounts = new int[StaticDrawRenderers.GroupCount];
+        private int _staticDrawRenderersCount;
+        private int _staticDrawFallbackCount;
+        private int _staticDrawFallbackMixedMaterial;
+        private int _staticDrawFallbackStaticBatch;
+        private int _staticDrawFallbackCullMixed;
+        private int _staticDrawFallbackLodGroup;
+        private int _staticDrawFallbackUnboundLod;
+        private int _staticDrawFallbackUnsupportedShader;
+        private int _staticDrawFallbackLayerMask;
+        private int _staticDrawFallbackOther;
+        private uint _drawRenderersActiveGroupMask;
 
         internal WaterSource Water { get; } = new WaterSource();
         internal SolidClassifier Classifier => _classifier;
@@ -103,10 +133,15 @@ namespace NOVISR.Targets
         internal Vector3 OriginAnchorPosition => _originAnchorPos;
         internal int StaticVersion => _staticVersion;
         internal int UnitGroupVersion => _unitGroupVersion;
+        internal int StaticUnitVersion => _staticUnitVersion;
 
         internal IReadOnlyList<TargetEntry> Statics => _statics;
+        internal IReadOnlyList<TargetEntry> FallbackStatics => _fallbackStatics;
         internal IReadOnlyList<TargetEntry> Units => _units;
         internal IReadOnlyList<UnitGroup> UnitGroups => _unitGroupList;
+        internal int StaticDrawRenderersCount => _staticDrawRenderersCount;
+        internal int StaticDrawFallbackCount => _staticDrawFallbackCount;
+        internal uint DrawRenderersActiveGroupMask => _drawRenderersActiveGroupMask;
 
         internal bool IsRegisteredRenderer(Renderer renderer)
         {
@@ -533,10 +568,11 @@ namespace NOVISR.Targets
 
             try
             {
-                Renderer[] renderers = unit.GetComponentsInChildren<Renderer>(true);
-                for (int i = 0; i < renderers.Length; i++)
+                _rendererScratch.Clear();
+                unit.GetComponentsInChildren(true, _rendererScratch);
+                for (int i = 0; i < _rendererScratch.Count; i++)
                 {
-                    Renderer renderer = renderers[i];
+                    Renderer renderer = _rendererScratch[i];
                     if (renderer == null)
                         continue;
                     if (!(renderer is MeshRenderer) && !(renderer is SkinnedMeshRenderer))
@@ -851,16 +887,16 @@ namespace NOVISR.Targets
             if (_postLoadVerifyAt >= 0f && now >= _postLoadVerifyAt && _map != null)
             {
                 _postLoadVerifyAt = -1f;
-                int currentCount = CountSceneMeshRenderers();
-                if (currentCount > _lastSceneRendererCount)
+                int currentCount = CountMapMeshRenderers(_map);
+                if (currentCount > _lastMapRendererCount)
                     ScanMap(_map);
             }
 
-            if (now >= _nextUnitRefresh)
-            {
-                _nextUnitRefresh = now + UnitRefreshInterval;
-                RefreshUnits(now);
-            }
+            if (!_refreshCycleRunning && now >= _nextUnitRefresh)
+                StartRefreshCycle(now);
+
+            if (_refreshCycleRunning)
+                ProcessRefreshBudget(now);
 
             if (!_terrainMaterialResolved && now >= _nextTerrainRetry)
             {
@@ -871,6 +907,8 @@ namespace NOVISR.Targets
                     ScanMap(_map);
                 }
             }
+
+            ValidateRuntimeSlice();
         }
 
         private void ResolveScene()
@@ -892,7 +930,10 @@ namespace NOVISR.Targets
                 _terrainMaterialResolved = false;
                 _nextHiddenUnitScan = 0f;
                 _postLoadVerifyAt = -1f;
-                _lastSceneRendererCount = 0;
+                _lastMapRendererCount = 0;
+                _classifier.Clear();
+                _staticRadiusCache.Clear();
+                _lodGroupCache.Clear();
                 Water.Reset();
 
                 ClearStatics();
@@ -916,9 +957,18 @@ namespace NOVISR.Targets
             {
                 _map = map;
                 _nextHiddenUnitScan = 0f;
+                _classifier.Clear();
+                _staticRadiusCache.Clear();
+                _lodGroupCache.Clear();
+                float now = Time.unscaledTime;
+                _nextBuildingScan = now + 0.5f;
+                _nextContainerScan = now + 1.25f;
+                _nextSceneryScan = now + 0.75f;
+                _nextHiddenUnitScan = now + 1.75f;
+                _nextUnitRefresh = 0f;
                 ScanMap(map);
                 if (map != null)
-                    _postLoadVerifyAt = Time.unscaledTime + PostLoadVerifyDelay;
+                    _postLoadVerifyAt = now + PostLoadVerifyDelay + 0.11f;
             }
 
             Water.Resolve(level);
@@ -931,15 +981,13 @@ namespace NOVISR.Targets
         private void ScanMap(MapSettings map)
         {
             ClearStatics();
-            _classifier.Clear();
-            _staticRadiusCache.Clear();
-            _lodGroupCache.Clear();
             _terrainCount = 0;
             _staticCount = 0;
             _originAnchor = null;
             _originAnchorPos = Vector3.zero;
             _sceneryScanned = false;
             _cachedScenery.Clear();
+            _staticValidationCursor = 0;
 
             if (map == null)
             {
@@ -962,7 +1010,7 @@ namespace NOVISR.Targets
             RefreshAirbases();
 
             CollectSceneStaticRenderers(map);
-            _lastSceneRendererCount = _staticCandidates.Count;
+            _lastMapRendererCount = CountMapMeshRenderers(map);
 
             int skippedWater = 0;
             int skippedNoCollider = 0;
@@ -1096,16 +1144,30 @@ namespace NOVISR.Targets
                 }
             }
 
+            ClassifyStaticDrawRenderers();
+
             _staticCandidates.Clear();
             _rendererSet.Clear();
             _staticRadiusCache.Clear();
-            _lodGroupCache.Clear();
+            _validateStaticEntriesAfterScan();
 
             Log.Always(string.Format(
                 "Static scan '{0}': {1} terrain, {2} props ({3} airbase); skipped {4} water, {5} small, {6} no-collider, {7} layer ({8} ignored-scene), {9} unit-owned, {10} unsupported. layer-skips: {11}. seaY={12:F1}.",
                 MapName, _terrainCount, _staticCount, airbaseProps, skippedWater, skippedSmall, skippedNoCollider,
                 skippedLayers, ignoredScene, skippedUnits, skippedUnsupported,
                 FormatLayerSkips(layerSkips), Datum.LocalSeaY));
+
+            if (_staticDrawRenderersCount > 0 || _staticDrawFallbackCount > 0)
+            {
+                Log.Always(string.Format(
+                    "Static draw lanes '{0}': DrawRenderers={1}, legacyFallback={2} (mixedMaterial={3}, staticBatch={4}, cullMixed={5}, lodGroup={6}, unboundLod={7}, shader={8}, layerMask={9}, other={10}), activeGroups=0x{11:X}.",
+                    MapName, _staticDrawRenderersCount, _staticDrawFallbackCount,
+                    _staticDrawFallbackMixedMaterial, _staticDrawFallbackStaticBatch,
+                    _staticDrawFallbackCullMixed, _staticDrawFallbackLodGroup,
+                    _staticDrawFallbackUnboundLod, _staticDrawFallbackUnsupportedShader,
+                    _staticDrawFallbackLayerMask, _staticDrawFallbackOther,
+                    _drawRenderersActiveGroupMask));
+            }
         }
 
         private void CollectSceneStaticRenderers(MapSettings map)
@@ -1113,8 +1175,7 @@ namespace NOVISR.Targets
             _rendererSet.Clear();
             _staticCandidates.Clear();
 
-            AddStaticHierarchy(map.transform);
-
+            bool mapScanned = false;
             int sceneCount = SceneManager.sceneCount;
             for (int s = 0; s < sceneCount; s++)
             {
@@ -1127,19 +1188,28 @@ namespace NOVISR.Targets
                 {
                     GameObject root = roots[r];
                     if (root != null)
+                    {
+                        if (map != null && (root.transform == map.transform ||
+                                            map.transform.IsChildOf(root.transform)))
+                            mapScanned = true;
                         AddStaticHierarchy(root.transform);
+                    }
                 }
             }
+
+            if (!mapScanned && map != null)
+                AddStaticHierarchy(map.transform);
         }
 
         private void AddStaticHierarchy(Transform root)
         {
             try
             {
-                MeshRenderer[] found = root.GetComponentsInChildren<MeshRenderer>(true);
-                for (int i = 0; i < found.Length; i++)
+                _meshScratch.Clear();
+                root.GetComponentsInChildren(true, _meshScratch);
+                for (int i = 0; i < _meshScratch.Count; i++)
                 {
-                    MeshRenderer renderer = found[i];
+                    MeshRenderer renderer = _meshScratch[i];
                     if (renderer != null && _rendererSet.Add(renderer))
                         _staticCandidates.Add(renderer);
                 }
@@ -1150,26 +1220,21 @@ namespace NOVISR.Targets
             }
         }
 
-        private static int CountSceneMeshRenderers()
+        private int CountMapMeshRenderers(MapSettings map)
         {
-            int count = 0;
-            int sceneCount = SceneManager.sceneCount;
-            for (int s = 0; s < sceneCount; s++)
+            if (map == null)
+                return 0;
+
+            try
             {
-                Scene scene = SceneManager.GetSceneAt(s);
-                if (!scene.isLoaded)
-                    continue;
-
-                GameObject[] roots = scene.GetRootGameObjects();
-                for (int r = 0; r < roots.Length; r++)
-                {
-                    GameObject root = roots[r];
-                    if (root != null)
-                        count += root.GetComponentsInChildren<MeshRenderer>(true).Length;
-                }
+                _meshScratch.Clear();
+                map.transform.GetComponentsInChildren(true, _meshScratch);
+                return _meshScratch.Count;
             }
-
-            return count;
+            catch
+            {
+                return 0;
+            }
         }
 
         private bool IsIgnoredSceneTransform(Transform t)
@@ -1302,7 +1367,7 @@ namespace NOVISR.Targets
             return renderer.bounds.extents.magnitude;
         }
 
-        private static float ComputeGroupRadius(Transform root, float minRadius)
+        private float ComputeGroupRadius(Transform root, float minRadius)
         {
             if (root == null)
                 return minRadius;
@@ -1310,10 +1375,11 @@ namespace NOVISR.Targets
             Bounds combined = default;
             bool hasBounds = false;
 
-            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
-            for (int i = 0; i < renderers.Length; i++)
+            _rendererScratch.Clear();
+            root.GetComponentsInChildren(true, _rendererScratch);
+            for (int i = 0; i < _rendererScratch.Count; i++)
             {
-                Renderer r = renderers[i];
+                Renderer r = _rendererScratch[i];
                 if (r == null || (!(r is MeshRenderer) && !(r is SkinnedMeshRenderer)))
                     continue;
 
@@ -1339,9 +1405,9 @@ namespace NOVISR.Targets
                 return Mathf.Max(minRadius, combined.extents.magnitude);
 
             float maxExtent = minRadius;
-            for (int i = 0; i < renderers.Length; i++)
+            for (int i = 0; i < _rendererScratch.Count; i++)
             {
-                Renderer r = renderers[i];
+                Renderer r = _rendererScratch[i];
                 if (r != null)
                     maxExtent = Mathf.Max(maxExtent, EstimateExtentMagnitude(r));
             }
@@ -1452,7 +1518,7 @@ namespace NOVISR.Targets
                 staticMatrix = tf.localToWorldMatrix;
 
             LodBinding lod = ResolveLodBinding(renderer, out bool hasLodGroup);
-            return new TargetEntry
+            TargetEntry entry = new TargetEntry
             {
                 Renderer = renderer,
                 GameObject = renderer.gameObject,
@@ -1473,6 +1539,14 @@ namespace NOVISR.Targets
                 OwnerUnit = ownerUnit,
                 IsTerrainSurface = isTerrainSurface,
             };
+
+            entry.CachedRuntimeVisibility = ownerUnit == null || ownerUnit is Building || ownerUnit is Scenery;
+            if (entry.HasStaticMatrix)
+                entry.StaticMatrixValid = !TargetEntry.IsDegenerateMatrix(staticMatrix);
+            entry.RuntimeVisible = entry.CachedRuntimeVisibility
+                ? TargetEntry.EvaluateRuntimeVisible(entry)
+                : true;
+            return entry;
         }
 
         private LodBinding ResolveLodBinding(Renderer renderer, out bool hasLodGroup)
@@ -1549,15 +1623,492 @@ namespace NOVISR.Targets
 
         private void ClearStatics()
         {
+            // Restore the rendering layer masks of every renderer we tagged. Only
+            // entries that actually entered the DrawRenderers lane ever had a
+            // reserved bit set, so game-owned rendering layer bits stay untouched.
+            for (int i = 0; i < _statics.Count; i++)
+            {
+                TargetEntry entry = _statics[i];
+                if (entry == null || !entry.UseDrawRenderers || entry.Renderer == null)
+                    continue;
+
+                Renderer renderer = entry.Renderer;
+                renderer.renderingLayerMask &= ~StaticDrawRenderers.ReservedMask;
+                entry.UseDrawRenderers = false;
+                entry.DrawRenderersEligible = false;
+                entry.DrawRenderersGroup = -1;
+            }
+
             _statics.Clear();
+            _fallbackStatics.Clear();
             _staticRegistered.Clear();
             _airbaseStructures.Clear();
             _terrainCount = 0;
             _staticCount = 0;
             _originAnchor = null;
             _originAnchorPos = Vector3.zero;
+            Array.Clear(_drawRenderersGroupCounts, 0, _drawRenderersGroupCounts.Length);
+            _drawRenderersActiveGroupMask = 0u;
+            _staticDrawRenderersCount = 0;
+            _staticDrawFallbackCount = 0;
+            _staticDrawFallbackMixedMaterial = 0;
+            _staticDrawFallbackStaticBatch = 0;
+            _staticDrawFallbackCullMixed = 0;
+            _staticDrawFallbackLodGroup = 0;
+            _staticDrawFallbackUnboundLod = 0;
+            _staticDrawFallbackUnsupportedShader = 0;
+            _staticDrawFallbackLayerMask = 0;
+            _staticDrawFallbackOther = 0;
             // FrameBatcher uses this to invalidate its static spatial index.
             _staticVersion++;
+        }
+
+        private void _validateStaticEntriesAfterScan()
+        {
+            _staticValidationCursor = 0;
+            for (int i = 0; i < _statics.Count; i++)
+            {
+                TargetEntry entry = _statics[i];
+                if (entry != null && entry.CachedRuntimeVisibility)
+                    entry.RuntimeVisible = TargetEntry.EvaluateRuntimeVisible(entry);
+            }
+        }
+
+        private void ValidateRuntimeSlice()
+        {
+            int count = _statics.Count;
+            if (count == 0)
+            {
+                _staticValidationCursor = 0;
+                return;
+            }
+
+            if (_staticValidationCursor >= count)
+                _staticValidationCursor = 0;
+
+            int limit = Math.Min(StaticRuntimeValidationPerFrame, count);
+            for (int i = 0; i < limit; i++)
+            {
+                TargetEntry entry = _statics[_staticValidationCursor];
+                _staticValidationCursor++;
+                if (_staticValidationCursor >= count)
+                    _staticValidationCursor = 0;
+
+                if (entry != null && entry.CachedRuntimeVisibility)
+                    entry.RuntimeVisible = TargetEntry.EvaluateRuntimeVisible(entry);
+            }
+        }
+
+        private enum StaticDrawFallbackReason
+        {
+            Other,
+            MixedMaterial,
+            StaticBatch,
+            CullMixed,
+            LodGroup,
+            UnboundLod,
+            UnsupportedShader,
+        }
+
+        /// <summary>
+        /// Splits static map entries into the DrawRenderers lane and the legacy
+        /// FrameBatcher lane. Eligibility is deliberately strict: anything that
+        /// cannot be represented by one all-solid, uniform-cull renderer with a
+        /// complete LOD group is kept on the legacy per-submesh path.
+        /// </summary>
+        private void ClassifyStaticDrawRenderers()
+        {
+            _fallbackStatics.Clear();
+            Array.Clear(_drawRenderersGroupCounts, 0, _drawRenderersGroupCounts.Length);
+            _drawRenderersActiveGroupMask = 0u;
+            _staticDrawRenderersCount = 0;
+            _staticDrawFallbackCount = 0;
+            _staticDrawFallbackMixedMaterial = 0;
+            _staticDrawFallbackStaticBatch = 0;
+            _staticDrawFallbackCullMixed = 0;
+            _staticDrawFallbackLodGroup = 0;
+            _staticDrawFallbackUnboundLod = 0;
+            _staticDrawFallbackUnsupportedShader = 0;
+            _staticDrawFallbackLayerMask = 0;
+            _staticDrawFallbackOther = 0;
+
+            if (_statics.Count == 0)
+                return;
+
+            string conflict;
+            if (HasReservedLayerMaskCollision(out conflict))
+            {
+                _staticDrawFallbackLayerMask = _statics.Count;
+                _staticDrawFallbackCount = _statics.Count;
+                for (int i = 0; i < _statics.Count; i++)
+                {
+                    TargetEntry entry = _statics[i];
+                    if (entry == null)
+                        continue;
+                    entry.DrawRenderersEligible = false;
+                    entry.UseDrawRenderers = false;
+                    entry.DrawRenderersGroup = -1;
+                    _fallbackStatics.Add(entry);
+                }
+
+                Log.Warn("VISR static DrawRenderers lane disabled: reserved renderingLayerMask bits 22-31 are already in use (" +
+                         (conflict ?? "unknown") + "). Static geometry uses the legacy path.");
+                return;
+            }
+
+            Dictionary<Renderer, TargetEntry> eligibleByRenderer = new Dictionary<Renderer, TargetEntry>(_statics.Count);
+            Dictionary<Shader, bool> shaderCache = new Dictionary<Shader, bool>(64);
+            for (int i = 0; i < _statics.Count; i++)
+            {
+                TargetEntry entry = _statics[i];
+                if (entry == null)
+                    continue;
+
+                entry.DrawRenderersEligible = false;
+                entry.UseDrawRenderers = false;
+                entry.DrawRenderersGroup = -1;
+
+                StaticDrawFallbackReason reason;
+                if (!TryBaseDrawRenderersEligibility(entry, shaderCache, out reason))
+                {
+                    CountStaticDrawFallbackReason(reason);
+                    continue;
+                }
+
+                entry.DrawRenderersEligible = true;
+                if (entry.Renderer != null)
+                    eligibleByRenderer[entry.Renderer] = entry;
+            }
+
+            Dictionary<LodGroupInfo, bool> lodGroupComplete = null;
+            Dictionary<LodGroupInfo, VisrCategory> lodGroupCategory = null;
+            for (int i = 0; i < _statics.Count; i++)
+            {
+                TargetEntry entry = _statics[i];
+                if (entry == null || !entry.DrawRenderersEligible || entry.Lod.Info == null)
+                    continue;
+
+                LodGroupInfo info = entry.Lod.Info;
+                if (lodGroupComplete == null)
+                {
+                    lodGroupComplete = new Dictionary<LodGroupInfo, bool>(64);
+                    lodGroupCategory = new Dictionary<LodGroupInfo, VisrCategory>(64);
+                }
+
+                if (!lodGroupComplete.TryGetValue(info, out bool complete))
+                {
+                    lodGroupComplete[info] = true;
+                    lodGroupCategory[info] = entry.Category;
+                }
+                else if (complete && lodGroupCategory[info] != entry.Category)
+                {
+                    lodGroupComplete[info] = false;
+                }
+            }
+
+            if (lodGroupComplete != null)
+            {
+                List<LodGroupInfo> groups = new List<LodGroupInfo>(lodGroupComplete.Keys);
+                for (int g = 0; g < groups.Count; g++)
+                {
+                    LodGroupInfo info = groups[g];
+                    if (!lodGroupComplete[info])
+                        continue;
+
+                    VisrCategory category = lodGroupCategory[info];
+                    Renderer[][] levels = info.LodRenderers;
+                    bool anyRenderer = false;
+                    bool complete = levels != null;
+                    if (complete)
+                    {
+                        for (int level = 0; level < levels.Length && complete; level++)
+                        {
+                            Renderer[] slot = levels[level];
+                            if (slot == null)
+                                continue;
+
+                            for (int r = 0; r < slot.Length; r++)
+                            {
+                                Renderer slotRenderer = slot[r];
+                                if (slotRenderer == null)
+                                    continue;
+
+                                anyRenderer = true;
+                                if (!eligibleByRenderer.TryGetValue(slotRenderer, out TargetEntry slotEntry) ||
+                                    !slotEntry.DrawRenderersEligible ||
+                                    slotEntry.Lod.Info != info ||
+                                    slotEntry.Category != category)
+                                {
+                                    complete = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    lodGroupComplete[info] = complete && anyRenderer;
+                }
+            }
+
+            for (int i = 0; i < _statics.Count; i++)
+            {
+                TargetEntry entry = _statics[i];
+                if (entry == null || !entry.DrawRenderersEligible)
+                    continue;
+
+                if (entry.Lod.Info != null)
+                {
+                    bool complete = lodGroupComplete != null &&
+                                    lodGroupComplete.TryGetValue(entry.Lod.Info, out bool groupComplete) &&
+                                    groupComplete;
+                    if (!complete)
+                    {
+                        entry.DrawRenderersEligible = false;
+                        CountStaticDrawFallbackReason(StaticDrawFallbackReason.LodGroup);
+                        continue;
+                    }
+                }
+
+                int group = StaticDrawRenderers.GroupIndex(entry.Category, entry.Parts[0].DoubleSided);
+                if (group < 0)
+                {
+                    entry.DrawRenderersEligible = false;
+                    CountStaticDrawFallbackReason(StaticDrawFallbackReason.Other);
+                    continue;
+                }
+
+                AddEntryToDrawRenderersLane(entry, group);
+            }
+
+            for (int i = 0; i < _statics.Count; i++)
+            {
+                TargetEntry entry = _statics[i];
+                if (entry == null || entry.UseDrawRenderers)
+                    continue;
+
+                _fallbackStatics.Add(entry);
+                _staticDrawFallbackCount++;
+            }
+        }
+
+        private bool TryBaseDrawRenderersEligibility(
+            TargetEntry entry,
+            Dictionary<Shader, bool> shaderCache,
+            out StaticDrawFallbackReason reason)
+        {
+            reason = StaticDrawFallbackReason.Other;
+
+            Renderer renderer = entry.Renderer;
+            if (renderer == null || !(renderer is MeshRenderer))
+                return false;
+
+            if (entry.HasUnboundLodGroup)
+            {
+                reason = StaticDrawFallbackReason.UnboundLod;
+                return false;
+            }
+
+            if (renderer.isPartOfStaticBatch)
+            {
+                reason = StaticDrawFallbackReason.StaticBatch;
+                return false;
+            }
+
+            SolidPart[] parts = entry.Parts;
+            if (parts == null || parts.Length == 0)
+                return false;
+
+            Mesh mesh = parts[0].Mesh;
+            if (mesh == null)
+                return false;
+
+            Material[] materials = renderer.sharedMaterials;
+            if (materials == null || materials.Length != mesh.subMeshCount || parts.Length != mesh.subMeshCount)
+            {
+                reason = StaticDrawFallbackReason.MixedMaterial;
+                return false;
+            }
+
+            bool doubleSided = parts[0].DoubleSided;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                SolidPart part = parts[i];
+                if (part.Renderer != renderer || part.Submesh != i)
+                    return false;
+
+                if (part.DoubleSided != doubleSided)
+                {
+                    reason = StaticDrawFallbackReason.CullMixed;
+                    return false;
+                }
+            }
+
+            if (!StaticDrawRenderers.TryGetCategorySlot(entry.Category, out _))
+                return false;
+
+            for (int i = 0; i < materials.Length; i++)
+            {
+                if (!StaticDrawRenderers.MaterialUsesForwardPass(materials[i], shaderCache))
+                {
+                    reason = StaticDrawFallbackReason.UnsupportedShader;
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private void CountStaticDrawFallbackReason(StaticDrawFallbackReason reason)
+        {
+            switch (reason)
+            {
+                case StaticDrawFallbackReason.MixedMaterial:
+                    _staticDrawFallbackMixedMaterial++;
+                    break;
+                case StaticDrawFallbackReason.StaticBatch:
+                    _staticDrawFallbackStaticBatch++;
+                    break;
+                case StaticDrawFallbackReason.CullMixed:
+                    _staticDrawFallbackCullMixed++;
+                    break;
+                case StaticDrawFallbackReason.LodGroup:
+                    _staticDrawFallbackLodGroup++;
+                    break;
+                case StaticDrawFallbackReason.UnboundLod:
+                    _staticDrawFallbackUnboundLod++;
+                    break;
+                case StaticDrawFallbackReason.UnsupportedShader:
+                    _staticDrawFallbackUnsupportedShader++;
+                    break;
+                default:
+                    _staticDrawFallbackOther++;
+                    break;
+            }
+        }
+
+        private void AddEntryToDrawRenderersLane(TargetEntry entry, int group)
+        {
+            entry.UseDrawRenderers = true;
+            entry.DrawRenderersGroup = group;
+            _drawRenderersGroupCounts[group]++;
+            _drawRenderersActiveGroupMask |= 1u << group;
+            _staticDrawRenderersCount++;
+
+            if (entry.Renderer != null)
+            {
+                Renderer renderer = entry.Renderer;
+                renderer.renderingLayerMask =
+                    (renderer.renderingLayerMask & ~StaticDrawRenderers.ReservedMask) |
+                    StaticDrawRenderers.GroupBit(group);
+            }
+        }
+
+        private void RemoveEntryFromDrawRenderersLane(TargetEntry entry)
+        {
+            if (!entry.UseDrawRenderers)
+                return;
+
+            int group = entry.DrawRenderersGroup;
+            if (group >= 0 && group < _drawRenderersGroupCounts.Length)
+            {
+                if (_drawRenderersGroupCounts[group] > 0)
+                    _drawRenderersGroupCounts[group]--;
+                if (_drawRenderersGroupCounts[group] == 0)
+                    _drawRenderersActiveGroupMask &= ~(1u << group);
+            }
+
+            if (_staticDrawRenderersCount > 0)
+                _staticDrawRenderersCount--;
+
+            entry.UseDrawRenderers = false;
+            entry.DrawRenderersGroup = -1;
+
+            if (entry.Renderer != null)
+            {
+                Renderer renderer = entry.Renderer;
+                renderer.renderingLayerMask &= ~StaticDrawRenderers.ReservedMask;
+            }
+        }
+
+        /// <summary>
+        /// Airbase structures can change category when ownership or Limited-mode
+        /// detection state changes. Keep their rendering-layer tag in sync.
+        /// </summary>
+        private void UpdateStaticEntryCategory(TargetEntry entry, VisrCategory category)
+        {
+            if (entry == null || entry.Category == category)
+                return;
+
+            entry.Category = category;
+            if (!entry.DrawRenderersEligible)
+                return;
+
+            bool supported = StaticDrawRenderers.TryGetCategorySlot(category, out _);
+            if (!supported)
+            {
+                if (entry.UseDrawRenderers)
+                {
+                    RemoveEntryFromDrawRenderersLane(entry);
+                    _fallbackStatics.Add(entry);
+                    _staticDrawFallbackCount++;
+                }
+                return;
+            }
+
+            int newGroup = StaticDrawRenderers.GroupIndex(category, entry.Parts[0].DoubleSided);
+            if (newGroup < 0)
+                return;
+
+            if (entry.UseDrawRenderers)
+            {
+                if (entry.DrawRenderersGroup == newGroup)
+                    return;
+
+                RemoveEntryFromDrawRenderersLane(entry);
+                AddEntryToDrawRenderersLane(entry, newGroup);
+            }
+            else
+            {
+                if (_fallbackStatics.Remove(entry) && _staticDrawFallbackCount > 0)
+                    _staticDrawFallbackCount--;
+                AddEntryToDrawRenderersLane(entry, newGroup);
+            }
+        }
+
+        private static bool HasReservedLayerMaskCollision(out string sample)
+        {
+            sample = null;
+            try
+            {
+                Renderer[] renderers = UnityEngine.Object.FindObjectsOfType<Renderer>(true);
+                for (int i = 0; i < renderers.Length; i++)
+                {
+                    Renderer renderer = renderers[i];
+                    if (renderer == null || (renderer.renderingLayerMask & StaticDrawRenderers.ReservedMask) == 0u)
+                        continue;
+
+                    sample = "Renderer '" + renderer.name + "'";
+                    return true;
+                }
+
+                Light[] lights = UnityEngine.Object.FindObjectsOfType<Light>(true);
+                for (int i = 0; i < lights.Length; i++)
+                {
+                    Light light = lights[i];
+                    if (light == null || (((uint)light.renderingLayerMask) & StaticDrawRenderers.ReservedMask) == 0u)
+                        continue;
+
+                    sample = "Light '" + light.name + "'";
+                    return true;
+                }
+            }
+            catch (Exception e)
+            {
+                sample = "scan failed: " + e.Message;
+                return true;
+            }
+
+            return false;
         }
 
         private void RefreshAirbases()
@@ -1565,16 +2116,51 @@ namespace NOVISR.Targets
             _airbases.Clear();
             try
             {
-                Airbase[] found = UnityEngine.Object.FindObjectsOfType<Airbase>(true);
-                for (int i = 0; i < found.Length; i++)
+                if (FactionRegistry.airbaseLookup != null)
                 {
-                    if (found[i] != null)
-                        _airbases.Add(found[i]);
+                    foreach (Airbase airbase in FactionRegistry.airbaseLookup.Values)
+                    {
+                        if (airbase != null)
+                            _airbases.Add(airbase);
+                    }
                 }
             }
             catch
             {
                 // Scene may be unloading.
+            }
+
+            if (_airbases.Count == 0)
+            {
+                try
+                {
+                    Airbase[] found = UnityEngine.Object.FindObjectsOfType<Airbase>(true);
+                    for (int i = 0; i < found.Length; i++)
+                    {
+                        if (found[i] != null)
+                            _airbases.Add(found[i]);
+                    }
+                }
+                catch
+                {
+                    // Scene may be unloading.
+                }
+            }
+
+            _buildingToAirbase.Clear();
+            for (int i = 0; i < _airbases.Count; i++)
+            {
+                Airbase airbase = _airbases[i];
+                if (airbase == null || airbase.buildings == null)
+                    continue;
+
+                List<Building> buildings = airbase.buildings;
+                for (int b = 0; b < buildings.Count; b++)
+                {
+                    Building building = buildings[b];
+                    if (building != null)
+                        _buildingToAirbase[building] = airbase;
+                }
             }
         }
 
@@ -1667,16 +2253,21 @@ namespace NOVISR.Targets
             _nextHiddenUnitScan = 0f;
             _nextBuildingScan = 0f;
             _nextContainerScan = 0f;
+            _nextSceneryScan = 0f;
             ResolveScene();
-            RefreshUnits(Time.unscaledTime);
+            float now = Time.unscaledTime;
+            StartRefreshCycle(now);
+            ProcessRefreshBudget(now, unlimited: true);
         }
 
-        private void RefreshUnits(float now)
+        private void StartRefreshCycle(float now)
         {
             MultiplayerGuard.EnsureUpdated();
             _localHq = FactionResolver.GetLocalHQ();
             _localFaction = _localHq != null ? _localHq.faction : null;
             _seenUnits.Clear();
+            _refreshUnits.Clear();
+            _refreshQueued.Clear();
 
             if (now >= _nextHiddenUnitScan)
             {
@@ -1684,39 +2275,106 @@ namespace NOVISR.Targets
                 RefreshAirbases();
             }
             RefreshExtraUnits(now);
+            UpdateAirbaseStructureCategories();
 
+            try
+            {
+                List<Unit> allUnits = UnitRegistry.allUnits;
+                if (allUnits != null)
+                {
+                    for (int i = 0; i < allUnits.Count; i++)
+                    {
+                        Unit unit = allUnits[i];
+                        if (unit != null && _refreshQueued.Add(unit))
+                            _refreshUnits.Add(unit);
+                    }
+                }
+            }
+            catch
+            {
+                // Registry not ready.
+            }
+
+            for (int i = 0; i < _extraUnits.Count; i++)
+            {
+                Unit unit = _extraUnits[i];
+                if (unit != null && _refreshQueued.Add(unit))
+                    _refreshUnits.Add(unit);
+            }
+
+            _refreshCursor = 0;
+            _refreshCycleRunning = true;
+            _nextUnitRefresh = now + UnitRefreshInterval;
+        }
+
+        private void UpdateAirbaseStructureCategories()
+        {
+            if (_airbaseStructures.Count == 0)
+                return;
+
+            _airbaseCategoryScratch.Clear();
             for (int i = 0; i < _airbaseStructures.Count; i++)
             {
                 AirbaseStructure structure = _airbaseStructures[i];
                 if (structure.Entry == null || structure.Airbase == null)
                     continue;
 
-                VisrCategory category = FactionResolver.ResolveAirbase(structure.Airbase, _localFaction,
-                    VisrCategory.BuildingFriendly, VisrCategory.BuildingEnemy, VisrCategory.BuildingNeutral);
+                if (!_airbaseCategoryScratch.TryGetValue(structure.Airbase, out VisrCategory category))
+                {
+                    category = FactionResolver.ResolveAirbase(structure.Airbase, _localFaction,
+                        VisrCategory.BuildingFriendly, VisrCategory.BuildingEnemy, VisrCategory.BuildingNeutral);
 
-                // Airbase structures carry no per-unit datalink track, so Limited mode only
-                // keeps the building channel for our own bases. Every other structure is drawn
-                // as fixed infrastructure (the same channel as roads and terrain props), so the
-                // overlay never turns an airbase into a hostile target marker.
-                if (MultiplayerGuard.LimitedActive && category != VisrCategory.BuildingFriendly)
-                    category = VisrCategory.Static;
+                    // Airbase structures carry no per-unit datalink track, so Limited mode only
+                    // keeps the building channel for our own bases. Every other structure is drawn
+                    // as fixed infrastructure (the same channel as roads and terrain props), so the
+                    // overlay never turns an airbase into a hostile target marker.
+                    if (MultiplayerGuard.LimitedActive && category != VisrCategory.BuildingFriendly)
+                        category = VisrCategory.Static;
+                    _airbaseCategoryScratch[structure.Airbase] = category;
+                }
 
-                structure.Entry.Category = category;
+                UpdateStaticEntryCategory(structure.Entry, category);
             }
+        }
 
-            List<Unit> allUnits;
-            try
+        private void ProcessRefreshBudget(float now, bool unlimited = false)
+        {
+            if (!_refreshCycleRunning)
+                return;
+
+            int count = _refreshUnits.Count;
+            long budgetTimestamp = unlimited
+                ? long.MaxValue
+                : (long)(UnitRefreshBudgetMs * 0.001 * System.Diagnostics.Stopwatch.Frequency);
+            long start = unlimited ? 0L : System.Diagnostics.Stopwatch.GetTimestamp();
+            int processed = 0;
+
+            while (_refreshCursor < count)
             {
-                allUnits = UnitRegistry.allUnits;
+                Unit unit = _refreshUnits[_refreshCursor];
+                _refreshCursor++;
+                ProcessRefreshUnit(unit);
+                processed++;
+
+                if (!unlimited && (processed & 7) == 0 &&
+                    System.Diagnostics.Stopwatch.GetTimestamp() - start >= budgetTimestamp)
+                {
+                    break;
+                }
             }
-            catch
+
+            if (_refreshCursor >= count)
             {
-                allUnits = null;
+                FinishRefreshCycle();
             }
+            else if (_unitGroupListDirty)
+            {
+                FlushUnitGroupList();
+            }
+        }
 
-            ProcessUnitList(allUnits);
-            ProcessUnitList(_extraUnits);
-
+        private void FinishRefreshCycle()
+        {
             _removeUnits.Clear();
             foreach (KeyValuePair<Unit, UnitGroup> pair in _unitGroups)
             {
@@ -1726,10 +2384,23 @@ namespace NOVISR.Targets
 
             for (int i = 0; i < _removeUnits.Count; i++)
             {
-                _unitGroups.Remove(_removeUnits[i]);
+                Unit removedKey = _removeUnits[i];
+                if (_unitGroups.TryGetValue(removedKey, out UnitGroup removedGroup) &&
+                    removedGroup != null && removedGroup.IsStaticUnit)
+                {
+                    _staticUnitVersion++;
+                }
+                _unitGroups.Remove(removedKey);
                 _unitGroupListDirty = true;
             }
 
+            FlushUnitGroupList();
+            _refreshCycleRunning = false;
+            _refreshCursor = 0;
+        }
+
+        private void FlushUnitGroupList()
+        {
             if (_unitGroupListDirty)
             {
                 _unitGroupList.Clear();
@@ -1757,49 +2428,67 @@ namespace NOVISR.Targets
 #endif
         }
 
-        private void ProcessUnitList(List<Unit> list)
+        private void ProcessRefreshUnit(Unit unit)
         {
-            if (list == null)
+            if (!IsValidUnit(unit))
+                return;
+            if (!_seenUnits.Add(unit))
                 return;
 
-            for (int i = 0; i < list.Count; i++)
+            if (_unitGroups.TryGetValue(unit, out UnitGroup group))
             {
-                Unit unit = list[i];
-                if (!IsValidUnit(unit))
-                    continue;
-                if (!_seenUnits.Add(unit))
-                    continue;
-
-                if (_unitGroups.TryGetValue(unit, out UnitGroup group))
+                if (!TryResolveCategory(unit, out VisrCategory category))
                 {
-                    if (!TryResolveCategory(unit, out VisrCategory category))
-                    {
-                        // A unit that stops qualifying (dead, filtered out, or — in Limited
-                        // mode — no longer tracked by the local datalink) must drop its old
-                        // group immediately, otherwise the previous category keeps drawing it.
-                        _unitGroups.Remove(unit);
-                        _unitGroupListDirty = true;
-                        continue;
-                    }
-
-                    SetCategory(group, category);
-
-                    int signature = ComputeUnitSignature(unit);
-                    if (group.Signature != signature)
-                    {
-                        group.Signature = signature;
-                        RebuildUnit(unit, group, category);
-                    }
-                }
-                else
-                {
-                    if (!TryResolveCategory(unit, out VisrCategory category))
-                        continue;
-
-                    group = BuildUnitGroup(unit, category);
-                    _unitGroups.Add(unit, group);
+                    // A unit that stops qualifying (dead, filtered out, or — in Limited
+                    // mode — no longer tracked by the local datalink) must drop its old
+                    // group immediately, otherwise the previous category keeps drawing it.
+                    _unitGroups.Remove(unit);
+                    if (group.IsStaticUnit)
+                        _staticUnitVersion++;
                     _unitGroupListDirty = true;
+                    return;
                 }
+
+                SetCategory(group, category);
+
+                int signature = ComputeUnitSignature(unit);
+                if (group.Signature != signature)
+                {
+                    group.Signature = signature;
+                    RebuildUnit(unit, group, category, signature);
+                    if (group.IsStaticUnit)
+                    {
+                        _staticUnitVersion++;
+                        ValidateStaticUnitEntries(group);
+                    }
+                }
+                else if (group.IsStaticUnit)
+                {
+                    ValidateStaticUnitEntries(group);
+                }
+            }
+            else
+            {
+                if (!TryResolveCategory(unit, out VisrCategory category))
+                    return;
+
+                int signature = ComputeUnitSignature(unit);
+                group = BuildUnitGroup(unit, category, signature);
+                _unitGroups.Add(unit, group);
+                if (group.IsStaticUnit)
+                    _staticUnitVersion++;
+                _unitGroupListDirty = true;
+            }
+        }
+
+        private static void ValidateStaticUnitEntries(UnitGroup group)
+        {
+            TargetEntry[] entries = group.Entries;
+            for (int i = 0; i < entries.Length; i++)
+            {
+                TargetEntry entry = entries[i];
+                if (entry != null && entry.CachedRuntimeVisibility)
+                    entry.RuntimeVisible = TargetEntry.EvaluateRuntimeVisible(entry);
             }
         }
 
@@ -1819,15 +2508,13 @@ namespace NOVISR.Targets
                         if (buildings[i] != null)
                             _cachedBuildings.Add(buildings[i]);
                     }
-                    // Drop cache entries for destroyed/modified buildings along with the
-                    // building rescan; live entries already expire after a few seconds.
-                    _buildingAirbaseCache.Clear();
                     changed = true;
                 }
 
-                if (!_sceneryScanned)
+                if (!_sceneryScanned && now >= _nextSceneryScan)
                 {
                     _sceneryScanned = true;
+                    _nextSceneryScan = now + SceneryScanInterval;
                     _cachedScenery.Clear();
                     Scenery[] scenery = UnityEngine.Object.FindObjectsOfType<Scenery>(true);
                     for (int i = 0; i < scenery.Length; i++)
@@ -1840,9 +2527,7 @@ namespace NOVISR.Targets
 
                 if (now >= _nextContainerScan)
                 {
-                    // Offset from the building scan so the two scene-wide FindObjectsOfType
-                    // calls never land in the same frame.
-                    _nextContainerScan = now + ContainerScanInterval + 5.0f;
+                    _nextContainerScan = now + ContainerScanInterval;
                     _cachedContainers.Clear();
                     Container[] containers = UnityEngine.Object.FindObjectsOfType<Container>(true);
                     for (int i = 0; i < containers.Length; i++)
@@ -1998,6 +2683,24 @@ namespace NOVISR.Targets
         /// </summary>
         private Airbase GetCachedBuildingAirbase(Building building, float now)
         {
+            Airbase direct = null;
+            try
+            {
+                direct = building.GetAirbase();
+                if (direct == null)
+                    direct = building.MapAirbase;
+            }
+            catch
+            {
+                direct = null;
+            }
+
+            if (direct != null)
+                return direct;
+
+            if (_buildingToAirbase.TryGetValue(building, out Airbase mapped) && mapped != null)
+                return mapped;
+
             if (_buildingAirbaseCache.TryGetValue(building, out BuildingAirbaseCache cache) &&
                 now < cache.NextResolve)
                 return cache.Airbase;
@@ -2033,12 +2736,13 @@ namespace NOVISR.Targets
             return FactionResolver.IsDetectedByLocalFaction(unit, _localHq);
         }
 
-        private UnitGroup BuildUnitGroup(Unit unit, VisrCategory category)
+        private UnitGroup BuildUnitGroup(Unit unit, VisrCategory category, int signature)
         {
             _rendererSet.Clear();
             _rendererList.Clear();
+            Transform unitRoot = unit.transform;
 
-            CollectRenderers(unit.transform, unit, _rendererList);
+            CollectRenderers(unitRoot, unit, _rendererList);
 
             List<UnitPart> parts = unit.partLookup;
             if (parts != null)
@@ -2047,7 +2751,7 @@ namespace NOVISR.Targets
                 {
                     UnitPart part = parts[i];
                     if (part != null)
-                        CollectRenderers(part.transform, unit, _rendererList);
+                        CollectRenderersIfDetached(part.transform, unitRoot, unit, _rendererList);
                 }
             }
 
@@ -2067,7 +2771,7 @@ namespace NOVISR.Targets
                         {
                             Weapon weapon = weapons[w];
                             if (weapon != null && (weapon.attachedUnit == null || weapon.attachedUnit == unit))
-                                CollectRenderers(weapon.transform, unit, _rendererList);
+                                CollectRenderersIfDetached(weapon.transform, unitRoot, unit, _rendererList);
                         }
                     }
 
@@ -2078,14 +2782,14 @@ namespace NOVISR.Targets
                         {
                             Turret turret = turrets[t];
                             if (turret != null)
-                                CollectRenderers(turret.transform, unit, _rendererList);
+                                CollectRenderersIfDetached(turret.transform, unitRoot, unit, _rendererList);
                         }
                     }
                 }
             }
 
             if (unit.radar != null)
-                CollectRenderers(unit.radar.transform, unit, _rendererList);
+                CollectRenderersIfDetached(unit.radar.transform, unitRoot, unit, _rendererList);
 
             if (unit is Aircraft aircraft && aircraft.weaponManager != null)
             {
@@ -2105,7 +2809,7 @@ namespace NOVISR.Targets
                                 continue;
 
                             if (hardpoint.transform != null)
-                                CollectRenderers(hardpoint.transform, unit, _rendererList);
+                                CollectRenderersIfDetached(hardpoint.transform, unitRoot, unit, _rendererList);
 
                             AddSingleRenderer(hardpoint.Pylon, unit, _rendererList);
                             AddSingleRenderer(hardpoint.Plug, unit, _rendererList);
@@ -2122,7 +2826,7 @@ namespace NOVISR.Targets
                     Unit = unit,
                     Entries = Array.Empty<TargetEntry>(),
                     Category = category,
-                    Signature = ComputeUnitSignature(unit),
+                    Signature = signature,
                 };
             }
 
@@ -2214,6 +2918,7 @@ namespace NOVISR.Targets
                     matrix.m23 -= anchorDelta.z;
                     e.StaticMatrix = matrix;
                     e.HasStaticMatrix = true;
+                    e.StaticMatrixValid = !TargetEntry.IsDegenerateMatrix(matrix);
                     e.SharesMapOrigin = true;
                 }
             }
@@ -2229,13 +2934,13 @@ namespace NOVISR.Targets
                 SharesMapOrigin = sharesMapOrigin,
                 Category = category,
                 Entries = entries.ToArray(),
-                Signature = ComputeUnitSignature(unit),
+                Signature = signature,
             };
         }
 
-        private void RebuildUnit(Unit unit, UnitGroup group, VisrCategory category)
+        private void RebuildUnit(Unit unit, UnitGroup group, VisrCategory category, int signature)
         {
-            UnitGroup rebuilt = BuildUnitGroup(unit, category);
+            UnitGroup rebuilt = BuildUnitGroup(unit, category, signature);
             group.Transform = rebuilt.Transform;
             group.BoundRadius = rebuilt.BoundRadius;
             group.IsStaticUnit = rebuilt.IsStaticUnit;
@@ -2247,14 +2952,24 @@ namespace NOVISR.Targets
             group.Signature = rebuilt.Signature;
         }
 
+        private void CollectRenderersIfDetached(Transform root, Transform unitRoot, Unit owner, List<Renderer> output)
+        {
+            if (root == null)
+                return;
+            if (unitRoot != null && root != unitRoot && root.IsChildOf(unitRoot))
+                return;
+            CollectRenderers(root, owner, output);
+        }
+
         private void CollectRenderers(Transform root, Unit owner, List<Renderer> output)
         {
             if (root == null)
                 return;
 
-            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
-            for (int i = 0; i < renderers.Length; i++)
-                AddSingleRenderer(renderers[i], owner, output);
+            _rendererScratch.Clear();
+            root.GetComponentsInChildren(true, _rendererScratch);
+            for (int i = 0; i < _rendererScratch.Count; i++)
+                AddSingleRenderer(_rendererScratch[i], owner, output);
         }
 
         private void AddSingleRenderer(Renderer renderer, Unit owner, List<Renderer> output)
@@ -2312,7 +3027,7 @@ namespace NOVISR.Targets
 
         private static int ComputeUnitSignature(Unit unit)
         {
-            if (unit is Scenery || unit is Building)
+            if (unit is Scenery || unit is Building || unit is Container)
                 return 0;
 
             unchecked
@@ -2447,11 +3162,30 @@ namespace NOVISR.Targets
             _rendererSet.Clear();
             _rendererList.Clear();
             _lodGroupCache.Clear();
-            _nextHiddenUnitScan = 0f;
-            _nextBuildingScan = 0f;
-            _nextContainerScan = 0f;
+            _buildingToAirbase.Clear();
+            _refreshUnits.Clear();
+            _refreshQueued.Clear();
+            _seenUnits.Clear();
+            _removeUnits.Clear();
+            _refreshCursor = 0;
+            _refreshCycleRunning = false;
+            float now = 0f;
+            try
+            {
+                now = Time.unscaledTime;
+            }
+            catch
+            {
+                now = 0f;
+            }
+            _nextBuildingScan = now + 0.5f;
+            _nextSceneryScan = now + 0.75f;
+            _nextContainerScan = now + 1.25f;
+            _nextHiddenUnitScan = now + 1.75f;
+            _nextUnitRefresh = 0f;
             _unitGroupListDirty = true;
             _unitGroupVersion++;
+            _staticUnitVersion++;
         }
 
         internal void Dispose()
@@ -2460,5 +3194,28 @@ namespace NOVISR.Targets
             ClearUnits();
             _classifier.Clear();
         }
+
+#if NOVISR_DEV
+        internal void CapturePerfSample(ref VisrPerfSample sample)
+        {
+            sample.TerrainCount = _terrainCount;
+            sample.StaticCount = _staticCount;
+            sample.UnitCount = _units.Count;
+            sample.UnitGroupCount = _unitGroups.Count;
+            sample.StaticEntries = _statics.Count;
+            sample.Airbases = _airbases.Count;
+            sample.RefreshQueue = _refreshUnits.Count;
+            sample.StaticDrawRenderers = _staticDrawRenderersCount;
+            sample.StaticDrawFallback = _staticDrawFallbackCount;
+
+            int groups = 0;
+            for (int i = 0; i < _drawRenderersGroupCounts.Length; i++)
+            {
+                if (_drawRenderersGroupCounts[i] > 0)
+                    groups++;
+            }
+            sample.StaticDrawGroups = groups;
+        }
+#endif
     }
 }

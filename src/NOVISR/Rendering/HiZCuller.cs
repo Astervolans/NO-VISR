@@ -42,6 +42,10 @@ namespace NOVISR.Rendering
         internal bool DoubleSided;
         internal int BaseOffset;
         internal int Count;
+        internal uint IndexCount;
+        internal uint IndexStart;
+        internal uint BaseVertex;
+        internal GpuBatchBounds Bounds;
     }
 
     /// <summary>
@@ -56,6 +60,7 @@ namespace NOVISR.Rendering
         private const float DepthBiasMetres = 1.5f;
 
         private readonly ComputeShader _cs;
+        private readonly bool _uvStartsAtTop = SystemInfo.graphicsUVStartsAtTop;
         private readonly int _kMip0;
         private readonly int _kDownsample;
         private readonly int _kCull;
@@ -175,43 +180,15 @@ namespace NOVISR.Rendering
             {
                 IndirectBatchDesc desc = batches[b];
                 _baseOffsetsCpu[b] = (uint)desc.BaseOffset;
-
-                Mesh mesh = desc.Mesh;
-                if (mesh == null || desc.Submesh < 0 || desc.Submesh >= mesh.subMeshCount)
-                {
-                    _argsCpu[b] = default;
-                    _boundsCpu[b] = new GpuBatchBounds { MaxPad = new Vector4(0f, 0f, 0f, 1f) };
-                    continue;
-                }
-
                 _argsCpu[b] = new DrawIndexedArgs
                 {
-                    IndexCountPerInstance = mesh.GetIndexCount(desc.Submesh),
+                    IndexCountPerInstance = desc.IndexCount,
                     InstanceCount = 0u,
-                    StartIndexLocation = mesh.GetIndexStart(desc.Submesh),
-                    BaseVertexLocation = mesh.GetBaseVertex(desc.Submesh),
+                    StartIndexLocation = desc.IndexStart,
+                    BaseVertexLocation = desc.BaseVertex,
                     StartInstanceLocation = 0u,
                 };
-
-                Bounds bounds = mesh.bounds;
-                Vector3 extents = bounds.extents;
-                if (extents.sqrMagnitude <= 1e-6f)
-                {
-                    _boundsCpu[b] = new GpuBatchBounds { MaxPad = new Vector4(0f, 0f, 0f, 1f) };
-                }
-                else
-                {
-                    Vector3 center = bounds.center;
-                    float pad = Mathf.Max(0.25f, extents.magnitude * 0.02f);
-                    Vector3 padVec = new Vector3(pad, pad, pad);
-                    Vector3 min = center - extents - padVec;
-                    Vector3 max = center + extents + padVec;
-                    _boundsCpu[b] = new GpuBatchBounds
-                    {
-                        MinPad = new Vector4(min.x, min.y, min.z, 0f),
-                        MaxPad = new Vector4(max.x, max.y, max.z, 0f),
-                    };
-                }
+                _boundsCpu[b] = desc.Bounds;
             }
         }
 
@@ -267,7 +244,7 @@ namespace NOVISR.Rendering
             cmd.SetComputeIntParam(_cs, ShaderIds.HiZWidth, targets.HiZWidth);
             cmd.SetComputeIntParam(_cs, ShaderIds.HiZHeight, targets.HiZHeight);
             cmd.SetComputeIntParam(_cs, ShaderIds.HiZMipCount, targets.HiZMipCount);
-            cmd.SetComputeIntParam(_cs, ShaderIds.FlipUvY, SystemInfo.graphicsUVStartsAtTop ? 1 : 0);
+            cmd.SetComputeIntParam(_cs, ShaderIds.FlipUvY, _uvStartsAtTop ? 1 : 0);
             cmd.SetComputeIntParam(_cs, ShaderIds.EnableDebugCount, sampleDebug ? 1 : 0);
             cmd.SetComputeFloatParam(_cs, ShaderIds.NearClip, camera.nearClipPlane);
             cmd.SetComputeFloatParam(_cs, ShaderIds.DepthBias, DepthBiasMetres);
