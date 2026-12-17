@@ -150,6 +150,7 @@ git checkout visual/NNNN
 
 | 现象 | 优先检查 |
 | --- | --- |
+| 完全没有 VISR，但日志显示 `VISR renderer ready`（Unity 6 / URP 17） | 游戏已启用 Render Graph，旧版仅重写 `ScriptableRenderPass.Execute` 的 pass 不会执行。Nuclear Option 0.35+ 须使用 1.0.7(59)+（已实现 `RecordRenderGraph`），且日志在进入任务后应出现 `VISR first mask` |
 | 完全没有 VISR | 日志是否加载 bundle；`Enabled`/`StartEnabled`；主相机是否为 Base；`HasAnyTargets` |
 | 日志出现 `Shader is not supported by the current graphics API` | 游戏图形 API 与 bundle 不匹配。1.0.2 及更早的 `novisr.shaders` 只含 Direct3D 11 程序；以 `-force-d3d12`（DLSS）或 `-force-vulkan` 启动时必须升级到 1.0.3+（bundle 同时包含 D3D11/D3D12/Vulkan）。可用 `unity/Assets/NOVISR/Editor` 下的验证脚本在真实设备上确认 `supported=True` |
 | MaskDebug 没有颜色 | VISR 是否激活；是否已更新配套 bundle（`_DebugMode`/`_MaskSchema`）；材质 blend 是否切换 |

@@ -84,7 +84,7 @@ namespace NOVISR.Targets
 
         private LevelInfo _level;
         private MapSettings _map;
-        private PhysicMaterial _terrainMaterial;
+        private PhysicsMaterial _terrainMaterial;
         private bool _terrainMaterialResolved;
         private Faction _localFaction;
         private FactionHQ _localHq;
@@ -159,7 +159,8 @@ namespace NOVISR.Targets
         {
             try
             {
-                Renderer[] renderers = UnityEngine.Object.FindObjectsOfType<Renderer>(true);
+                Renderer[] renderers = UnityEngine.Object.FindObjectsByType<Renderer>(
+                    FindObjectsInactive.Include, FindObjectsSortMode.None);
                 Plane[] planes = camera != null ? GeometryUtility.CalculateFrustumPlanes(camera) : null;
                 int world = 0;
                 int unitOwned = 0;
@@ -2080,7 +2081,8 @@ namespace NOVISR.Targets
             sample = null;
             try
             {
-                Renderer[] renderers = UnityEngine.Object.FindObjectsOfType<Renderer>(true);
+                Renderer[] renderers = UnityEngine.Object.FindObjectsByType<Renderer>(
+                    FindObjectsInactive.Include, FindObjectsSortMode.None);
                 for (int i = 0; i < renderers.Length; i++)
                 {
                     Renderer renderer = renderers[i];
@@ -2091,7 +2093,8 @@ namespace NOVISR.Targets
                     return true;
                 }
 
-                Light[] lights = UnityEngine.Object.FindObjectsOfType<Light>(true);
+                Light[] lights = UnityEngine.Object.FindObjectsByType<Light>(
+                    FindObjectsInactive.Include, FindObjectsSortMode.None);
                 for (int i = 0; i < lights.Length; i++)
                 {
                     Light light = lights[i];
@@ -2134,7 +2137,8 @@ namespace NOVISR.Targets
             {
                 try
                 {
-                    Airbase[] found = UnityEngine.Object.FindObjectsOfType<Airbase>(true);
+                    Airbase[] found = UnityEngine.Object.FindObjectsByType<Airbase>(
+                        FindObjectsInactive.Include, FindObjectsSortMode.None);
                     for (int i = 0; i < found.Length; i++)
                     {
                         if (found[i] != null)
@@ -2502,7 +2506,8 @@ namespace NOVISR.Targets
                 {
                     _nextBuildingScan = now + BuildingScanInterval;
                     _cachedBuildings.Clear();
-                    Building[] buildings = UnityEngine.Object.FindObjectsOfType<Building>(true);
+                    Building[] buildings = UnityEngine.Object.FindObjectsByType<Building>(
+                        FindObjectsInactive.Include, FindObjectsSortMode.None);
                     for (int i = 0; i < buildings.Length; i++)
                     {
                         if (buildings[i] != null)
@@ -2516,7 +2521,8 @@ namespace NOVISR.Targets
                     _sceneryScanned = true;
                     _nextSceneryScan = now + SceneryScanInterval;
                     _cachedScenery.Clear();
-                    Scenery[] scenery = UnityEngine.Object.FindObjectsOfType<Scenery>(true);
+                    Scenery[] scenery = UnityEngine.Object.FindObjectsByType<Scenery>(
+                        FindObjectsInactive.Include, FindObjectsSortMode.None);
                     for (int i = 0; i < scenery.Length; i++)
                     {
                         if (scenery[i] != null)
@@ -2529,7 +2535,8 @@ namespace NOVISR.Targets
                 {
                     _nextContainerScan = now + ContainerScanInterval;
                     _cachedContainers.Clear();
-                    Container[] containers = UnityEngine.Object.FindObjectsOfType<Container>(true);
+                    Container[] containers = UnityEngine.Object.FindObjectsByType<Container>(
+                        FindObjectsInactive.Include, FindObjectsSortMode.None);
                     for (int i = 0; i < containers.Length; i++)
                     {
                         if (containers[i] != null)

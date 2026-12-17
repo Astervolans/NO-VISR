@@ -22,7 +22,7 @@ if (-not $UnityExe) {
 }
 
 if (-not $UnityExe -or -not (Test-Path $UnityExe)) {
-    throw "Unity 2022.3.62f2c1 not found. Pass -UnityExe '...\Unity.exe'."
+    throw "Unity 6 editor not found. Pass -UnityExe '...\Unity.exe'."
 }
 
 $versionFile = Join-Path $project "ProjectSettings\ProjectVersion.txt"

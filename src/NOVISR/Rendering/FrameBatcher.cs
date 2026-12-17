@@ -7,6 +7,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using NOVISR.Core;
 using NOVISR.Targets;
+using VisrUnitGroup = NOVISR.Targets.UnitGroup;
 
 namespace NOVISR.Rendering
 {
@@ -260,13 +261,13 @@ namespace NOVISR.Rendering
         private int _cachedCockpitSignature;
         private readonly SpatialGrid<TargetEntry> _staticGrid = new SpatialGrid<TargetEntry>(StaticGridCellSize);
         private readonly SpatialGrid<TargetEntry> _terrainGrid = new SpatialGrid<TargetEntry>(StaticGridCellSize);
-        private readonly SpatialGrid<UnitGroup> _unitGroupGrid = new SpatialGrid<UnitGroup>(StaticGridCellSize);
+        private readonly SpatialGrid<VisrUnitGroup> _unitGroupGrid = new SpatialGrid<VisrUnitGroup>(StaticGridCellSize);
         private readonly List<TargetEntry> _alwaysStatics = new List<TargetEntry>(256);
         private readonly List<TargetEntry> _terrainStatics = new List<TargetEntry>(512);
         private readonly List<SpatialGrid<TargetEntry>.CellHit> _terrainHits = new List<SpatialGrid<TargetEntry>.CellHit>(256);
         private readonly List<SpatialGrid<TargetEntry>.CellHit> _staticHits = new List<SpatialGrid<TargetEntry>.CellHit>(256);
-        private readonly List<UnitGroup> _alwaysUnitGroups = new List<UnitGroup>(512);
-        private readonly List<SpatialGrid<UnitGroup>.CellHit> _unitGroupHits = new List<SpatialGrid<UnitGroup>.CellHit>(128);
+        private readonly List<VisrUnitGroup> _alwaysUnitGroups = new List<VisrUnitGroup>(512);
+        private readonly List<SpatialGrid<VisrUnitGroup>.CellHit> _unitGroupHits = new List<SpatialGrid<VisrUnitGroup>.CellHit>(128);
         private int _indexedStaticVersion = -1;
         private IReadOnlyList<TargetEntry> _indexedStaticSource;
         private int _indexedStaticUnitVersion = -1;
@@ -840,10 +841,10 @@ namespace NOVISR.Rendering
             if (listChanged || staticChanged)
                 _alwaysUnitGroups.Clear();
 
-            IReadOnlyList<UnitGroup> groups = registry.UnitGroups;
+            IReadOnlyList<VisrUnitGroup> groups = registry.UnitGroups;
             for (int i = 0; i < groups.Count; i++)
             {
-                UnitGroup group = groups[i];
+                VisrUnitGroup group = groups[i];
                 if (group == null || group.Entries == null || group.Entries.Length == 0)
                     continue;
 
@@ -866,7 +867,7 @@ namespace NOVISR.Rendering
 
         private void AddUnitGroups(TargetRegistry registry, SolidClassifier classifier)
         {
-            IReadOnlyList<UnitGroup> groups = registry.UnitGroups;
+            IReadOnlyList<VisrUnitGroup> groups = registry.UnitGroups;
             if (_ignoreUnityVisibility)
             {
                 for (int g = 0; g < groups.Count; g++)
@@ -884,14 +885,14 @@ namespace NOVISR.Rendering
             _unitGroupGrid.QueryFrustum(_scanFrustumPlanes, scanCamera, _buildingMaxDist, _unitGroupHits);
             for (int h = 0; h < _unitGroupHits.Count; h++)
             {
-                SpatialGrid<UnitGroup>.CellHit hit = _unitGroupHits[h];
-                List<UnitGroup> items = hit.Cell.Items;
+                SpatialGrid<VisrUnitGroup>.CellHit hit = _unitGroupHits[h];
+                List<VisrUnitGroup> items = hit.Cell.Items;
                 for (int g = 0; g < items.Count; g++)
                     AddUnitGroup(items[g], classifier, hit.FullyInsideFrustum, hit.FullyWithinDistance);
             }
         }
 
-        private void AddUnitGroup(UnitGroup group, SolidClassifier classifier, bool skipFrustumTest, bool skipDistanceTest)
+        private void AddUnitGroup(VisrUnitGroup group, SolidClassifier classifier, bool skipFrustumTest, bool skipDistanceTest)
         {
             if (group == null || group.Entries == null || group.Entries.Length == 0)
                 return;
@@ -978,7 +979,7 @@ namespace NOVISR.Rendering
             }
         }
 
-        private void AddCockpitUnitEntries(UnitGroup group, SolidClassifier classifier)
+        private void AddCockpitUnitEntries(VisrUnitGroup group, SolidClassifier classifier)
         {
             float now = Time.unscaledTime;
             if (_cachedCockpitExtraUnit != group.Unit ||
@@ -1071,7 +1072,7 @@ namespace NOVISR.Rendering
             }
         }
 
-        private void RefreshCockpitCache(UnitGroup group, SolidClassifier classifier, float now)
+        private void RefreshCockpitCache(VisrUnitGroup group, SolidClassifier classifier, float now)
         {
             _cockpitGlassRenderers.Clear();
             _cockpitGroupRenderers.Clear();
@@ -1269,7 +1270,8 @@ namespace NOVISR.Rendering
         {
             if (_cockpitComponents == null || now >= _nextCockpitComponentScan)
             {
-                _cockpitComponents = UnityEngine.Object.FindObjectsOfType<Cockpit>(true);
+                _cockpitComponents = UnityEngine.Object.FindObjectsByType<Cockpit>(
+                    FindObjectsInactive.Include, FindObjectsSortMode.None);
                 _nextCockpitComponentScan = now + CockpitGlobalScanInterval;
             }
 
@@ -1280,7 +1282,8 @@ namespace NOVISR.Rendering
         {
             if (_cockpitUnitParts == null || now >= _nextCockpitUnitPartScan)
             {
-                _cockpitUnitParts = UnityEngine.Object.FindObjectsOfType<UnitPart>(true);
+                _cockpitUnitParts = UnityEngine.Object.FindObjectsByType<UnitPart>(
+                    FindObjectsInactive.Include, FindObjectsSortMode.None);
                 _nextCockpitUnitPartScan = now + CockpitGlobalScanInterval + 1.5f;
             }
 
@@ -1291,7 +1294,8 @@ namespace NOVISR.Rendering
         {
             if (_cockpitLayerRenderers == null || now >= _nextCockpitRendererScan)
             {
-                Renderer[] all = UnityEngine.Object.FindObjectsOfType<Renderer>(true);
+                Renderer[] all = UnityEngine.Object.FindObjectsByType<Renderer>(
+                    FindObjectsInactive.Include, FindObjectsSortMode.None);
                 _cockpitLayerFilter.Clear();
                 for (int i = 0; i < all.Length; i++)
                 {

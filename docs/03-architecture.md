@@ -113,10 +113,10 @@ CameraStateManager.mainCamera (Base camera, VISR active)
 ### 3.3 静态目标 DrawRenderers 通道（1.0.6）
 
 - 满足全部准入条件的静态地图目标由 [StaticDrawRenderers](src/NOVISR/Rendering/StaticDrawRenderers.cs) 通过
-  `ScriptableRenderContext.DrawRenderers` 分组绘制：全部子网格为实体材质、Cull 模式统一、非静态合批、
+  Render Graph `RendererList` + `CommandBuffer.DrawRendererList` 分组绘制（Unity 6 / URP 17）：全部子网格为实体材质、Cull 模式统一、非静态合批、
   原 shader 具备 URP forward pass、LODGroup 完整且类别受支持。
 - 在 `Renderer.renderingLayerMask` 的最高 10 位（22..31）中按「5 种静态类别 × 2 种 Cull 模式」各保留 1 bit 做白名单；
-  每组一次 `DrawRenderers`，使用该类别的 `NOVISR Depth` 覆盖材质并限定在 `Geometry..Transparent-1` 队列。
+  每组一次 `DrawRendererList`，使用该类别的 `NOVISR Depth` 覆盖材质并限定在 `Geometry..Transparent-1` 队列。
   保留位在扫描/类别变化时写入，地图卸载或插件销毁时清除；若场景已有对象/灯光占用保留位则整体回退旧路径。
 - 混合透明/实体材质、静态合批、LOD 不完整等目标继续由 `FrameBatcher` 旧路径逐子网格绘制；
   `MaskAll` 调试模式也整体绕过新通道以保持“强制全画”语义。

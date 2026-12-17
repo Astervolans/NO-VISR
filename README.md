@@ -68,7 +68,7 @@
 
 | Component | Requirement |
 | --- | --- |
-| Game | *Nuclear Option* (Unity `2022.3.62f2c1`, URP) |
+| Game | *Nuclear Option* 0.35+ (Unity 6 / `6000.3.28f1`, URP 17 Render Graph) |
 | Mod Loader | BepInEx `5.4.23+` (**BepInEx 5.x only; 6.x is not supported**) |
 | Platform | Windows x64 / Direct3D 11 |
 | Config UI (Recommended) | `BepInEx.ConfigurationManager` (press `F1` in-game) |
@@ -103,7 +103,7 @@ Releases before **1.0.3** shipped a shader bundle with Direct3D 11 programs only
 
 ---
 
-## Default Settings (`1.0.6(56)`)
+## Default Settings (`1.0.7(59)`)
 
 | Section | Setting | Default | Description |
 | --- | --- | --- | --- |
@@ -133,7 +133,7 @@ Releases before **1.0.3** shipped a shader bundle with Direct3D 11 programs only
 
 ## Building from Source
 
-Prerequisites: .NET SDK, BepInEx 5, Unity **`2022.3.62f2c1`**, and a *Nuclear Option* installation (for game assemblies).
+Prerequisites: .NET SDK, BepInEx 5, the Unity 6 editor installed at `E:\Unity\Editor\Unity.exe`, and a *Nuclear Option* installation (for game assemblies).
 
 ```powershell
 # 1. Build Shader & ComputeShader AssetBundle (outputs unity/Build/novisr.shaders)
@@ -161,7 +161,7 @@ dist/
 ```text
 .
 ├── src/NOVISR/                Plugin C# source (Core / Rendering / Targets / UI / Resources)
-├── unity/                     Unity 2022.3.62f2c1 shader & compute shader project
+├── unity/                     Unity 6 (6000.0.28f1) shader & compute shader project
 ├── tools/                     Build scripts (build-shaders.ps1 / build.ps1)
 ├── dist/                      Built binaries and SHA256SUMS
 ├── docs/                      Design notes, architecture docs, logo & showcase screenshots

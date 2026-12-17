@@ -59,7 +59,7 @@
 
 | ID | 需求 |
 | --- | --- |
-| E1 | BepInEx 5.x，Nuclear Option，Unity 2022.3.62f2 / URP |
+| E1 | BepInEx 5.x，Nuclear Option 0.35+，Unity 6（6000.3.28f1）/ URP 17 Render Graph |
 | E2 | 自定义 shader 通过 Unity 构建 AssetBundle，随插件部署 |
 | E3 | 仓库包含源码、shader 工程、构建脚本、README、LICENSE、发布 DLL/bundle |
 | E4 | 不自动部署、不自动启动游戏测试 |
