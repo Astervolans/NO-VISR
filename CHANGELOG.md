@@ -3,6 +3,23 @@
 本项目遵循“每个可回退状态都有提交/标签”的原则。
 `visual/NNNN` 标签只在 5 场景截图验收通过后创建。
 
+## 1.0.7(59) — 2026-12-17
+
+### Fixed — Unity 6 / Nuclear Option 0.35 兼容性
+- **URP 17 Render Graph 下 VISR 不绘制**：游戏 0.35 升级到 Unity 6（运行时 `6000.3.28f1`）后启用了 Render Graph，而旧插件只重写旧版 `ScriptableRenderPass.Execute`；URP 只记录 `RecordRenderGraph`，因此 pass 被静默跳过。现在 [VisrRenderer](src/NOVISR/Rendering/VisrRenderer.cs) 的三个 pass 均实现 `RecordRenderGraph`：
+  - Mask（`AfterRenderingTransparents`）与 CockpitMask（`AfterRenderingOpaques`）使用 `AddUnsafePass` 写入自有 Depth/Mask/CockpitMask 渲染目标，并在结束时恢复 Render Graph 的相机颜色/深度目标。
+  - Composite（`AfterRenderingPostProcessing`）使用 `AddRasterRenderPass` 绑定 `activeColorTexture`，保留场景内容并叠加合成结果。
+  - [StaticDrawRenderers](src/NOVISR/Rendering/StaticDrawRenderers.cs) 的静态通道改用 Render Graph `RendererList`（`CreateRendererList` + `DrawRendererList`）替代 `ScriptableRenderContext.DrawRenderers`。
+  - 投影翻转标志改由 pass 执行时的活动颜色目标 `RTHandle` 推导，不再在录制阶段调用 `UniversalCameraData.IsCameraProjectionMatrixFlipped()`（Render Graph 下 `cameraColorTargetHandle` 为空，会在录制阶段抛 `NullReferenceException` 导致每帧异常/卡死）。
+- **Unity 6 编译兼容**：
+  - `PhysicMaterial` 已重命名为 `PhysicsMaterial`，更新 [TargetRegistry](src/NOVISR/Targets/TargetRegistry.cs) 的地形材质字段类型。
+  - 游戏 0.35 新增了全局命名空间类型 `UnitGroup`，与 `NOVISR.Targets.UnitGroup` 在 [FrameBatcher](src/NOVISR/Rendering/FrameBatcher.cs) 中冲突；用显式别名 `VisrUnitGroup` 区分。
+  - `FindObjectsOfType<T>(true)` 已过时，统一迁移到 `FindObjectsByType<T>(FindObjectsInactive.Include, FindObjectsSortMode.None)`。
+- **Shader bundle**：Unity 工程升级到 Unity 6 `6000.0.28f1`（`ProjectVersion.txt`、`ProjectSettings.asset`、`packages-lock.json` 随编辑器升级），用该编辑器重新构建 `novisr.shaders`（D3D11/D3D12/Vulkan 全部保留），并确认新 bundle 可在游戏实际运行时 `6000.3.28f1` 中加载。
+
+### Changed
+- 正式发布：语义版本由 `1.0.6` 递增至 `1.0.7`，内部构建号在已使用的 `58` 之后递增至 `59`，即 `1.0.7(59)`。此前的 `57` / `58` 为未单独发布的修复/测试构建；本次 GitHub Release 以 `1.0.7(59)` 发布并重新构建 `dist/`。
+
 ## 1.0.6(56) — 2026-12-16
 
 ### 版本规则 / Versioning

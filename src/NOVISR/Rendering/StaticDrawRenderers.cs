@@ -2,17 +2,20 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.RenderGraphModule;
 using NOVISR.Core;
 
 namespace NOVISR.Rendering
 {
     /// <summary>
-    /// Draws registered static map targets through <see cref="ScriptableRenderContext.DrawRenderers"/>.
+    /// Draws registered static map targets through Render Graph renderer lists
+    /// (<see cref="RenderGraph.CreateRendererList(in RendererListParams)"/> +
+    /// <see cref="CommandBuffer.DrawRendererList(RendererList)"/>).
     ///
     /// Renderers are tagged with one bit in the reserved top 10 bits of
     /// <see cref="Renderer.renderingLayerMask"/>: five static categories x two cull
-    /// modes. Each <see cref="ScriptableRenderContext.DrawRenderers"/> call filters
-    /// on exactly one bit and therefore draws one category with its own mask value.
+    /// modes. Each renderer list filters on exactly one bit and therefore draws
+    /// one category with its own mask value.
     /// The reserved bits are only set on registry-approved, all-solid renderers and
     /// are cleared again when the map is unloaded or the plugin is disposed.
     /// </summary>
@@ -166,8 +169,20 @@ namespace NOVISR.Rendering
             return false;
         }
 
-        internal static void Draw(
-            ScriptableRenderContext context,
+        internal struct RendererListGroup
+        {
+            internal int Group;
+            internal RendererListHandle Handle;
+        }
+
+        /// <summary>
+        /// Render Graph replacement for the legacy DrawRenderers call: builds one
+        /// renderer list per active category/cull group and registers every list with
+        /// the owning pass so Render Graph creates it before execution.
+        /// </summary>
+        internal static RendererListGroup[] CreateRendererLists(
+            RenderGraph renderGraph,
+            IBaseRenderGraphBuilder builder,
             CullingResults cullResults,
             Camera camera,
             uint activeGroupMask,
@@ -175,7 +190,9 @@ namespace NOVISR.Rendering
             Material[] cullOffMaterials)
         {
             if (activeGroupMask == 0u || camera == null || cullBackMaterials == null)
-                return;
+                return Array.Empty<RendererListGroup>();
+
+            List<RendererListGroup> groups = null;
 
             SortingSettings sorting = new SortingSettings(camera)
             {
@@ -215,8 +232,29 @@ namespace NOVISR.Rendering
                 FilteringSettings filtering = filteringBase;
                 filtering.renderingLayerMask = GroupBit(group);
 
-                context.DrawRenderers(cullResults, ref drawing, ref filtering);
+                RendererListParams desc = new RendererListParams(cullResults, drawing, filtering);
+                RendererListHandle handle = renderGraph.CreateRendererList(in desc);
+                builder.UseRendererList(in handle);
+
+                if (groups == null)
+                    groups = new List<RendererListGroup>(GroupCount);
+                groups.Add(new RendererListGroup
+                {
+                    Group = group,
+                    Handle = handle,
+                });
             }
+
+            return groups != null ? groups.ToArray() : Array.Empty<RendererListGroup>();
+        }
+
+        internal static void DrawRendererLists(CommandBuffer cmd, RendererListGroup[] groups)
+        {
+            if (cmd == null || groups == null)
+                return;
+
+            for (int i = 0; i < groups.Length; i++)
+                cmd.DrawRendererList(groups[i].Handle);
         }
     }
 }

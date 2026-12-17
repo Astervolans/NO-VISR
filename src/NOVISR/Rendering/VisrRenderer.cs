@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.RenderGraphModule;
 using UnityEngine.Rendering.Universal;
 using NOVISR.Core;
 using NOVISR.Targets;
@@ -110,6 +111,24 @@ namespace NOVISR.Rendering
         private Rect _debugCullRect;
         private bool _debugCullRectValid;
         private float _lastErrorTime;
+
+        /// <summary>
+        /// Pass payload shared by the Render Graph passes. Render Graph creates the
+        /// instance and invokes the matching render function after recording.
+        /// </summary>
+        private sealed class RenderPassData
+        {
+            public RenderPassData() { }
+
+            internal VisrRenderer Owner;
+            internal Camera Camera;
+            internal RenderTextureDescriptor Descriptor;
+            internal CullingResults CullResults;
+            internal TextureHandle ColorTarget;
+            internal TextureHandle DepthTarget;
+            internal bool UseDrawRenderersLane;
+            internal StaticDrawRenderers.RendererListGroup[] RendererListGroups;
+        }
 
         internal TargetRegistry Registry => _registry;
         internal VisrState State => _state;
@@ -575,224 +594,320 @@ namespace NOVISR.Rendering
         // Mask pass
         // ------------------------------------------------------------------
 
-        internal void ExecuteMask(ScriptableRenderContext context, ref RenderingData renderingData)
+        // ------------------------------------------------------------------
+        // Render Graph pass recording (URP 17 / Unity 6)
+        // ------------------------------------------------------------------
+
+        private void RecordMaskPass(RenderGraph renderGraph, ContextContainer frameData)
         {
-            try
+            if (!_ready)
+                return;
+
+            UniversalCameraData cameraData = frameData.Get<UniversalCameraData>();
+            UniversalRenderingData renderingData = frameData.Get<UniversalRenderingData>();
+            UniversalResourceData resourceData = frameData.Get<UniversalResourceData>();
+            if (cameraData == null || renderingData == null || resourceData == null)
+                return;
+
+            Camera camera = cameraData.camera;
+            TextureHandle colorTarget = resourceData.activeColorTexture;
+            if (camera == null || !colorTarget.IsValid())
+                return;
+
+            TextureHandle depthTarget = resourceData.activeDepthTexture;
+            using (IUnsafeRenderGraphBuilder builder =
+                   renderGraph.AddUnsafePass<RenderPassData>("NOVISR Mask", out RenderPassData passData))
             {
-                if (!ShouldRender())
-                    return;
+                passData.Owner = this;
+                passData.Camera = camera;
+                passData.Descriptor = cameraData.cameraTargetDescriptor;
+                passData.CullResults = renderingData.cullResults;
+                passData.ColorTarget = colorTarget;
+                passData.DepthTarget = depthTarget;
 
-                Camera camera = renderingData.cameraData.camera;
-                ScriptableRenderer renderer = renderingData.cameraData.renderer;
-                if (camera == null || renderer == null || renderer.cameraColorTargetHandle == null)
-                    return;
-
-                RenderTextureDescriptor descriptor = renderingData.cameraData.cameraTargetDescriptor;
-                if (!_targets.Ensure(descriptor.width, descriptor.height))
-                    return;
-
-                if (_lastMapName != _registry.MapName)
-                {
-                    _lastMapName = _registry.MapName;
-                    _batcher.Reset();
-                }
-
-                _maskCameraFov = camera.fieldOfView;
-
-#if NOVISR_DEV
-                bool maskDebug = Diag.MaskDebug;
-#else
-                const bool maskDebug = false;
-#endif
-                bool cockpitMode = CachedCockpitMode();
-                bool useCockpitMask = cockpitMode && !maskDebug;
-                bool collectCockpit = useCockpitMask || (maskDebug && _config.CenterLimitCockpitOverlay.Value && cockpitMode);
-                // Use the previous frame's part count to decide whether the Hi-Z
-                // compute pyramid is worth its fixed cost. Both paths render the
-                // same visible targets; sparse scenes skip the compute/upload work.
-                bool useHiZ = _config.HiZOcclusionCulling.Value &&
-                              _hiZCuller != null &&
-                              _depthIndirectMaterial != null &&
-                              _batcher.DrawnPartCount >= HiZMinVisibleParts &&
-#if NOVISR_DEV
-                              !(maskDebug && Diag.ForceUnits) &&
-                              !(maskDebug && Diag.MaskAll) &&
-#endif
-                              _targets.EnsureHiZ(descriptor.width, descriptor.height);
-
-                bool allowScissor = true;
-#if NOVISR_DEV
-                allowScissor = !maskDebug && !Diag.MaskAll && !Diag.ForceUnits;
-#endif
                 bool ignoreUnityVisibility = false;
 #if NOVISR_DEV
-                ignoreUnityVisibility = maskDebug && Diag.MaskAll;
+                ignoreUnityVisibility = Diag.MaskDebug && Diag.MaskAll;
 #endif
-                bool useDrawRenderersLane = _registry.StaticDrawRenderersCount > 0 && !ignoreUnityVisibility;
-                IReadOnlyList<TargetEntry> staticEntries = useDrawRenderersLane
-                    ? _registry.FallbackStatics
-                    : _registry.Statics;
-                float maskAspect = descriptor.height > 0
-                    ? (float)descriptor.width / descriptor.height
-                    : 1f;
-                Rect maskScissor = default;
-                bool useConeScissor = allowScissor &&
-                                      _maskPassConeScissorAllowed &&
-                                      TryGetCenterConeScissorRect(
-                                          _maskCameraFov, maskAspect,
-                                          _targets.Width, _targets.Height,
-                                          out maskScissor);
-                int frame = Time.frameCount;
-
-#if NOVISR_DEV
-                long t0 = Stopwatch.GetTimestamp();
-#endif
-                _batcher.Build(_registry, staticEntries, camera, _targets.Height, GetCockpitHiddenUnitCached(),
-                    _config,
-                    ignoreUnityVisibility,
-                    maskDebug,
-                    collectCockpit,
-                    useHiZ);
-
-                // No mid/far instances means the Hi-Z path has nothing to cull.
-                // Skipping it lets the mask/depth clears be limited to the cone too.
-                if (useHiZ && _batcher.IndirectBatchCount == 0)
-                    useHiZ = false;
-#if NOVISR_DEV
-                long t1 = Stopwatch.GetTimestamp();
-#endif
-                _maskYFlipped = renderingData.cameraData.IsCameraProjectionMatrixFlipped();
-
-#if NOVISR_DEV
-                long t2 = 0L;
-                long t3 = 0L;
-#endif
-                CommandBuffer setupCmd = CommandBufferPool.Get("NOVISR Mask Setup");
-                try
-                {
-                    PrepareDepthPass(setupCmd, useConeScissor, maskScissor, useHiZ);
-                    context.ExecuteCommandBuffer(setupCmd);
-                }
-                finally
-                {
-                    CommandBufferPool.Release(setupCmd);
-                }
-
-#if NOVISR_DEV
-                long drawRenderersStart = Stopwatch.GetTimestamp();
-#endif
-                if (useDrawRenderersLane)
-                {
-                    StaticDrawRenderers.Draw(
-                        context,
+                passData.UseDrawRenderersLane =
+                    _registry.StaticDrawRenderersCount > 0 && !ignoreUnityVisibility;
+                passData.RendererListGroups = passData.UseDrawRenderersLane
+                    ? StaticDrawRenderers.CreateRendererLists(
+                        renderGraph,
+                        builder,
                         renderingData.cullResults,
                         camera,
                         _registry.DrawRenderersActiveGroupMask,
                         _depthMaterials,
-                        _depthMaterialsCullOff);
-                }
-#if NOVISR_DEV
-                double drawRenderersMs = (Stopwatch.GetTimestamp() - drawRenderersStart) * 1000.0 / Stopwatch.Frequency;
-#endif
+                        _depthMaterialsCullOff)
+                    : null;
 
-                CommandBuffer cmd = CommandBufferPool.Get("NOVISR Mask");
-                try
-                {
-#if NOVISR_DEV
-                    bool hiZDebugStats = maskDebug || VisrPerfMonitor.AlwaysCaptureGpuStats;
-#else
-                    const bool hiZDebugStats = false;
-#endif
-                    RenderDepthPrepass(cmd, camera, useHiZ, hiZDebugStats, useConeScissor, maskScissor);
-                    RenderMask(cmd, camera, renderer);
-                    RenderCockpitUnitMask(cmd, camera, renderer, useCockpitMask);
-#if NOVISR_DEV
-                    t2 = Stopwatch.GetTimestamp();
-#endif
-                    context.ExecuteCommandBuffer(cmd);
-                    _maskDrawnFrame = frame;
-                    _maskScissorFrame = frame;
-                    _maskScissorUsed = useConeScissor;
-                    _maskScissorRect = maskScissor;
-#if NOVISR_DEV
-                    t3 = Stopwatch.GetTimestamp();
-#endif
-                }
-                finally
-                {
-                    CommandBufferPool.Release(cmd);
-                }
+                builder.AllowPassCulling(false);
+                builder.AllowGlobalStateModification(true);
+                builder.SetRenderFunc((RenderPassData data, UnsafeGraphContext context) =>
+                    data.Owner.RenderMaskGraph(context, data));
+            }
+        }
 
-#if NOVISR_DEV
-                double msScale = 1000.0 / Stopwatch.Frequency;
-                double buildMs = (t1 - t0) * msScale;
-                double recordMs = (t2 - t1) * msScale;
-                double execMs = (t3 - t2) * msScale;
-                VisrPerfMonitor.RecordMaskTimings(buildMs, recordMs, execMs);
-                VisrPerfMonitor.RecordDrawRenderers(drawRenderersMs);
-                ref VisrPerfSample sample = ref VisrPerfMonitor.CurrentSample;
-                _batcher.CapturePerfSample(ref sample);
-                _registry.CapturePerfSample(ref sample);
-                sample.Cockpit = cockpitMode;
-                sample.MaskDebug = maskDebug;
-                sample.HiZ = useHiZ;
-                sample.Width = _targets.Width;
-                sample.Height = _targets.Height;
-                if (_hiZCuller != null)
-                {
-                    sample.HiZVisible = _hiZCuller.LastDebugVisible;
-                    sample.HiZOccluded = _hiZCuller.LastDebugOccluded;
-                }
-#endif
+        private void RecordCockpitMaskPass(RenderGraph renderGraph, ContextContainer frameData)
+        {
+            if (!_ready)
+                return;
 
-                if (!_loggedFirstFrame)
-                {
-                    _loggedFirstFrame = true;
-                    Log.Always(string.Format(
-                        "VISR first mask: visible={0}, parts={1}, batches={2}, direct={3}, rt={4}x{5}, map='{6}', staticDrawRenderers={7}, staticFallback={8}, staticGroups=0x{9:X}.",
-                        _batcher.VisibleCount, _batcher.DrawnPartCount, _batcher.ActiveBatchCount,
-                        _batcher.SkinnedCount, _targets.Width, _targets.Height, _registry.MapName,
-                        _registry.StaticDrawRenderersCount, _registry.StaticDrawFallbackCount,
-                        _registry.DrawRenderersActiveGroupMask));
-                }
+            UniversalCameraData cameraData = frameData.Get<UniversalCameraData>();
+            UniversalResourceData resourceData = frameData.Get<UniversalResourceData>();
+            if (cameraData == null || resourceData == null)
+                return;
 
-#if NOVISR_DEV
-                if (maskDebug && Time.frameCount % 120 == 0)
-                {
-                    Log.Always(string.Format(
-                        "VISR mask debug: mode={0}, fov={1:F0}, visible={2}, parts={3}, batches={4}, direct={5}, cockpitParts={6}, entries={7}; cpu(ms): build={8:F2}, record={9:F2}, exec={10:F2}; registry: terrain={11}, props={12}, unitEntries={13}, unitGroups={14}; byCat={15}.",
-                        cockpitMode ? "cockpit" : "ext", camera.fieldOfView,
-                        _batcher.VisibleCount, _batcher.DrawnPartCount, _batcher.ActiveBatchCount,
-                        _batcher.SkinnedCount, _batcher.CockpitPartCount, _batcher.EntryCount,
-                        buildMs, recordMs, execMs,
-                        _registry.TerrainCount, _registry.StaticCount, _registry.UnitCount,
-                        _registry.UnitGroupCount, _batcher.FormatCategoryCounts()));
-                    Log.Always(string.Format(
-                        "VISR mask cull: lodGroups={0}, fallback={1}, partial={2} [{3}], unbound={4}, lodDrawn={5}; skipped: disabled={6}, inactive={7}, layer={8}, cockpit={9}, otherLod={10}, frustum={11}, smallStatic={12}, smallUnit={13}, dist={14}, cone={15}; drawSkips: {16}{17}.",
-                        _batcher.LodGroupCount, _batcher.LodFallbackGroups, _batcher.LodPartialGroups,
-                        _batcher.FormatPartialLodExamples(), _batcher.UnboundLodEntries,
-                        _batcher.DrawnLodEntries, _batcher.SkippedDisabled, _batcher.SkippedInactive,
-                        _batcher.SkippedLayer, _batcher.SkippedCockpit, _batcher.SkippedOtherLod,
-                        _batcher.SkippedFrustum, _batcher.SkippedSmallStatic, _batcher.SkippedSmallUnit,
-                        _batcher.SkippedDistance, _batcher.SkippedCone, _batcher.FormatDrawSkips(),
-                        useHiZ && _hiZCuller != null
-                            ? string.Format("; hiZ: p1Batches={0}, indBatches={1}, indInst={2}, gpuVis={3}, gpuCull={4}",
-                                _batcher.Phase1BatchCount, _batcher.IndirectBatchCount, _indirectDescs.Count > 0 ? CountIndirectInstances() : 0,
-                                _hiZCuller.LastDebugVisible, _hiZCuller.LastDebugOccluded)
-                            : string.Empty));
-                }
+            Camera camera = cameraData.camera;
+            TextureHandle colorTarget = resourceData.activeColorTexture;
+            if (camera == null || !colorTarget.IsValid())
+                return;
 
-                if (maskDebug && Time.frameCount % 300 == 0)
-                {
-                    _registry.LogVisibleUnregistered(camera);
-                }
-#endif
+            TextureHandle depthTarget = resourceData.activeDepthTexture;
+            using (IUnsafeRenderGraphBuilder builder =
+                   renderGraph.AddUnsafePass<RenderPassData>("NOVISR Cockpit Mask", out RenderPassData passData))
+            {
+                passData.Owner = this;
+                passData.Camera = camera;
+                passData.Descriptor = cameraData.cameraTargetDescriptor;
+                passData.ColorTarget = colorTarget;
+                passData.DepthTarget = depthTarget;
+
+                builder.AllowPassCulling(false);
+                builder.AllowGlobalStateModification(true);
+                builder.SetRenderFunc((RenderPassData data, UnsafeGraphContext context) =>
+                    data.Owner.RenderCockpitMaskGraph(context, data));
+            }
+        }
+
+        private void RecordCompositePass(RenderGraph renderGraph, ContextContainer frameData)
+        {
+            if (!_ready)
+                return;
+
+            UniversalCameraData cameraData = frameData.Get<UniversalCameraData>();
+            UniversalResourceData resourceData = frameData.Get<UniversalResourceData>();
+            if (cameraData == null || resourceData == null)
+                return;
+
+            Camera camera = cameraData.camera;
+            TextureHandle colorTarget = resourceData.activeColorTexture;
+            if (camera == null || !colorTarget.IsValid())
+                return;
+
+            using (IRasterRenderGraphBuilder builder =
+                   renderGraph.AddRasterRenderPass<RenderPassData>("NOVISR Composite", out RenderPassData passData))
+            {
+                passData.Owner = this;
+                passData.Camera = camera;
+                passData.Descriptor = cameraData.cameraTargetDescriptor;
+                passData.ColorTarget = colorTarget;
+
+                builder.SetRenderAttachment(colorTarget, 0);
+                builder.AllowPassCulling(false);
+                builder.AllowGlobalStateModification(true);
+                builder.SetRenderFunc((RenderPassData data, RasterGraphContext context) =>
+                    data.Owner.RenderCompositeGraph(context, data));
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // Mask pass
+        // ------------------------------------------------------------------
+
+        private void RenderMaskGraph(UnsafeGraphContext graphContext, RenderPassData data)
+        {
+            CommandBuffer cmd = null;
+            try
+            {
+                cmd = CommandBufferHelpers.GetNativeCommandBuffer(graphContext.cmd);
+                ExecuteMask(cmd, data);
             }
             catch (Exception e)
             {
-                SafeRestoreCameraTarget(context, renderingData.cameraData.renderer);
+                if (cmd != null)
+                    SafeRestoreCameraTarget(cmd, data.ColorTarget, data.DepthTarget);
                 ReportError("mask pass", e);
             }
+        }
+
+        private void ExecuteMask(CommandBuffer cmd, RenderPassData data)
+        {
+            if (!ShouldRender())
+                return;
+
+            Camera camera = data.Camera;
+            if (camera == null || !data.ColorTarget.IsValid())
+                return;
+
+            RenderTextureDescriptor descriptor = data.Descriptor;
+            if (!_targets.Ensure(descriptor.width, descriptor.height))
+                return;
+
+            if (_lastMapName != _registry.MapName)
+            {
+                _lastMapName = _registry.MapName;
+                _batcher.Reset();
+            }
+
+            _maskCameraFov = camera.fieldOfView;
+
+#if NOVISR_DEV
+            bool maskDebug = Diag.MaskDebug;
+#else
+            const bool maskDebug = false;
+#endif
+            bool cockpitMode = CachedCockpitMode();
+            bool useCockpitMask = cockpitMode && !maskDebug;
+            bool collectCockpit = useCockpitMask || (maskDebug && _config.CenterLimitCockpitOverlay.Value && cockpitMode);
+            // Use the previous frame's part count to decide whether the Hi-Z
+            // compute pyramid is worth its fixed cost. Both paths render the
+            // same visible targets; sparse scenes skip the compute/upload work.
+            bool useHiZ = _config.HiZOcclusionCulling.Value &&
+                          _hiZCuller != null &&
+                          _depthIndirectMaterial != null &&
+                          _batcher.DrawnPartCount >= HiZMinVisibleParts &&
+#if NOVISR_DEV
+                          !(maskDebug && Diag.ForceUnits) &&
+                          !(maskDebug && Diag.MaskAll) &&
+#endif
+                          _targets.EnsureHiZ(descriptor.width, descriptor.height);
+
+            bool allowScissor = true;
+#if NOVISR_DEV
+            allowScissor = !maskDebug && !Diag.MaskAll && !Diag.ForceUnits;
+#endif
+            bool ignoreUnityVisibility = false;
+#if NOVISR_DEV
+            ignoreUnityVisibility = maskDebug && Diag.MaskAll;
+#endif
+            bool useDrawRenderersLane = _registry.StaticDrawRenderersCount > 0 && !ignoreUnityVisibility;
+            IReadOnlyList<TargetEntry> staticEntries = useDrawRenderersLane
+                ? _registry.FallbackStatics
+                : _registry.Statics;
+            float maskAspect = descriptor.height > 0
+                ? (float)descriptor.width / descriptor.height
+                : 1f;
+            Rect maskScissor = default;
+            bool useConeScissor = allowScissor &&
+                                  _maskPassConeScissorAllowed &&
+                                  TryGetCenterConeScissorRect(
+                                      _maskCameraFov, maskAspect,
+                                      _targets.Width, _targets.Height,
+                                      out maskScissor);
+            int frame = Time.frameCount;
+
+#if NOVISR_DEV
+            long t0 = Stopwatch.GetTimestamp();
+#endif
+            _batcher.Build(_registry, staticEntries, camera, _targets.Height, GetCockpitHiddenUnitCached(),
+                _config,
+                ignoreUnityVisibility,
+                maskDebug,
+                collectCockpit,
+                useHiZ);
+
+            // No mid/far instances means the Hi-Z path has nothing to cull.
+            // Skipping it lets the mask/depth clears be limited to the cone too.
+            if (useHiZ && _batcher.IndirectBatchCount == 0)
+                useHiZ = false;
+#if NOVISR_DEV
+            long t1 = Stopwatch.GetTimestamp();
+#endif
+            _maskYFlipped = IsProjectionMatrixFlipped(camera, data.ColorTarget, data.DepthTarget);
+
+            PrepareDepthPass(cmd, useConeScissor, maskScissor, useHiZ);
+
+#if NOVISR_DEV
+            long drawRenderersStart = Stopwatch.GetTimestamp();
+#endif
+            if (useDrawRenderersLane)
+                StaticDrawRenderers.DrawRendererLists(cmd, data.RendererListGroups);
+#if NOVISR_DEV
+            double drawRenderersMs = (Stopwatch.GetTimestamp() - drawRenderersStart) * 1000.0 / Stopwatch.Frequency;
+            long t2 = Stopwatch.GetTimestamp();
+#endif
+
+#if NOVISR_DEV
+            bool hiZDebugStats = maskDebug || VisrPerfMonitor.AlwaysCaptureGpuStats;
+#else
+            const bool hiZDebugStats = false;
+#endif
+            RenderDepthPrepass(cmd, camera, useHiZ, hiZDebugStats, useConeScissor, maskScissor);
+            RenderMask(cmd, camera, data.ColorTarget, data.DepthTarget);
+            RenderCockpitUnitMask(cmd, camera, data.ColorTarget, data.DepthTarget, useCockpitMask);
+
+            _maskDrawnFrame = frame;
+            _maskScissorFrame = frame;
+            _maskScissorUsed = useConeScissor;
+            _maskScissorRect = maskScissor;
+
+#if NOVISR_DEV
+            long t3 = Stopwatch.GetTimestamp();
+            double msScale = 1000.0 / Stopwatch.Frequency;
+            double buildMs = (t1 - t0) * msScale;
+            double recordMs = (t2 - t1) * msScale;
+            double execMs = (t3 - t2) * msScale;
+            VisrPerfMonitor.RecordMaskTimings(buildMs, recordMs, execMs);
+            VisrPerfMonitor.RecordDrawRenderers(drawRenderersMs);
+            ref VisrPerfSample sample = ref VisrPerfMonitor.CurrentSample;
+            _batcher.CapturePerfSample(ref sample);
+            _registry.CapturePerfSample(ref sample);
+            sample.Cockpit = cockpitMode;
+            sample.MaskDebug = maskDebug;
+            sample.HiZ = useHiZ;
+            sample.Width = _targets.Width;
+            sample.Height = _targets.Height;
+            if (_hiZCuller != null)
+            {
+                sample.HiZVisible = _hiZCuller.LastDebugVisible;
+                sample.HiZOccluded = _hiZCuller.LastDebugOccluded;
+            }
+#endif
+
+            if (!_loggedFirstFrame)
+            {
+                _loggedFirstFrame = true;
+                Log.Always(string.Format(
+                    "VISR first mask: visible={0}, parts={1}, batches={2}, direct={3}, rt={4}x{5}, map='{6}', staticDrawRenderers={7}, staticFallback={8}, staticGroups=0x{9:X}.",
+                    _batcher.VisibleCount, _batcher.DrawnPartCount, _batcher.ActiveBatchCount,
+                    _batcher.SkinnedCount, _targets.Width, _targets.Height, _registry.MapName,
+                    _registry.StaticDrawRenderersCount, _registry.StaticDrawFallbackCount,
+                    _registry.DrawRenderersActiveGroupMask));
+            }
+
+#if NOVISR_DEV
+            if (maskDebug && Time.frameCount % 120 == 0)
+            {
+                Log.Always(string.Format(
+                    "VISR mask debug: mode={0}, fov={1:F0}, visible={2}, parts={3}, batches={4}, direct={5}, cockpitParts={6}, entries={7}; cpu(ms): build={8:F2}, record={9:F2}, exec={10:F2}; registry: terrain={11}, props={12}, unitEntries={13}, unitGroups={14}; byCat={15}.",
+                    cockpitMode ? "cockpit" : "ext", camera.fieldOfView,
+                    _batcher.VisibleCount, _batcher.DrawnPartCount, _batcher.ActiveBatchCount,
+                    _batcher.SkinnedCount, _batcher.CockpitPartCount, _batcher.EntryCount,
+                    buildMs, recordMs, execMs,
+                    _registry.TerrainCount, _registry.StaticCount, _registry.UnitCount,
+                    _registry.UnitGroupCount, _batcher.FormatCategoryCounts()));
+                Log.Always(string.Format(
+                    "VISR mask cull: lodGroups={0}, fallback={1}, partial={2} [{3}], unbound={4}, lodDrawn={5}; skipped: disabled={6}, inactive={7}, layer={8}, cockpit={9}, otherLod={10}, frustum={11}, smallStatic={12}, smallUnit={13}, dist={14}, cone={15}; drawSkips: {16}{17}.",
+                    _batcher.LodGroupCount, _batcher.LodFallbackGroups, _batcher.LodPartialGroups,
+                    _batcher.FormatPartialLodExamples(), _batcher.UnboundLodEntries,
+                    _batcher.DrawnLodEntries, _batcher.SkippedDisabled, _batcher.SkippedInactive,
+                    _batcher.SkippedLayer, _batcher.SkippedCockpit, _batcher.SkippedOtherLod,
+                    _batcher.SkippedFrustum, _batcher.SkippedSmallStatic, _batcher.SkippedSmallUnit,
+                    _batcher.SkippedDistance, _batcher.SkippedCone, _batcher.FormatDrawSkips(),
+                    useHiZ && _hiZCuller != null
+                        ? string.Format("; hiZ: p1Batches={0}, indBatches={1}, indInst={2}, gpuVis={3}, gpuCull={4}",
+                            _batcher.Phase1BatchCount, _batcher.IndirectBatchCount, _indirectDescs.Count > 0 ? CountIndirectInstances() : 0,
+                            _hiZCuller.LastDebugVisible, _hiZCuller.LastDebugOccluded)
+                        : string.Empty));
+            }
+
+            if (maskDebug && Time.frameCount % 300 == 0)
+            {
+                _registry.LogVisibleUnregistered(camera);
+            }
+#endif
         }
 
         private int CountIndirectInstances()
@@ -873,7 +988,7 @@ namespace NOVISR.Rendering
             }
         }
 
-        private void RenderMask(CommandBuffer cmd, Camera camera, ScriptableRenderer renderer)
+        private void RenderMask(CommandBuffer cmd, Camera camera, TextureHandle colorTarget, TextureHandle depthTarget)
         {
             DrawWater(cmd, camera, _depthMaterialsCullOff[(int)VisrCategory.Water]);
 
@@ -887,7 +1002,7 @@ namespace NOVISR.Rendering
 #endif
 
             cmd.DisableScissorRect();
-            RestoreCameraTarget(cmd, renderer);
+            RestoreCameraTarget(cmd, colorTarget, depthTarget);
         }
 
         private void DrawWater(CommandBuffer cmd, Camera camera, Material material)
@@ -909,7 +1024,8 @@ namespace NOVISR.Rendering
         private void RenderCockpitUnitMask(
             CommandBuffer cmd,
             Camera camera,
-            ScriptableRenderer renderer,
+            TextureHandle colorTarget,
+            TextureHandle depthTarget,
             bool seeThrough)
         {
             if (!seeThrough || _cockpitMaskMaterial == null)
@@ -951,97 +1067,122 @@ namespace NOVISR.Rendering
             if (!separateCockpitCam)
                 _cockpitYFlipped = _maskYFlipped;
 
-            RestoreCameraTarget(cmd, renderer);
+            RestoreCameraTarget(cmd, colorTarget, depthTarget);
         }
 
         // ------------------------------------------------------------------
         // Cockpit mask pass (F-35 see-through overlay)
         // ------------------------------------------------------------------
 
-        internal void ExecuteCockpitMask(ScriptableRenderContext context, ref RenderingData renderingData)
+        private void RenderCockpitMaskGraph(UnsafeGraphContext graphContext, RenderPassData data)
         {
+            CommandBuffer cmd = null;
             try
             {
-#if NOVISR_DEV
-                if (!ShouldRender() || !IsCockpitMode() || Diag.MaskDebug)
-#else
-                if (!ShouldRender() || !IsCockpitMode())
-#endif
-                    return;
-
-                Camera camera = renderingData.cameraData.camera;
-                ScriptableRenderer renderer = renderingData.cameraData.renderer;
-                if (camera == null || renderer == null || renderer.cameraColorTargetHandle == null)
-                    return;
-
-                if (_cockpitMaskMaterial == null)
-                    return;
-
-                RenderTextureDescriptor descriptor = renderingData.cameraData.cameraTargetDescriptor;
-                if (!_targets.EnsureCockpitMask(descriptor.width, descriptor.height))
-                    return;
-
-                if ((camera.cullingMask & (1 << PhysicsLayers.Cockpit)) == 0)
-                    return;
-
-                _cockpitYFlipped = renderingData.cameraData.IsCameraProjectionMatrixFlipped();
-                _cockpitMaskDrawnFrame = Time.frameCount;
-
-                bool needClear = _cockpitMaskClearedFrame != Time.frameCount;
-                _cockpitMaskClearedFrame = Time.frameCount;
-
-                CommandBuffer cmd = CommandBufferPool.Get("NOVISR Cockpit Mask");
-                try
-                {
-                    cmd.SetRenderTarget(_targets.CockpitMask.colorBuffer);
-                    if (needClear)
-                        cmd.ClearRenderTarget(false, true, Color.clear);
-                    _batcher.DrawCockpitOverlayMask(cmd, _cockpitMaskMaterial, _cockpitMaskMaterialCullOff);
-                    RestoreCameraTarget(cmd, renderer);
-                    context.ExecuteCommandBuffer(cmd);
-                }
-                finally
-                {
-                    CommandBufferPool.Release(cmd);
-                }
+                cmd = CommandBufferHelpers.GetNativeCommandBuffer(graphContext.cmd);
+                ExecuteCockpitMask(cmd, data);
             }
             catch (Exception e)
             {
-                SafeRestoreCameraTarget(context, renderingData.cameraData.renderer);
+                if (cmd != null)
+                    SafeRestoreCameraTarget(cmd, data.ColorTarget, data.DepthTarget);
                 ReportError("cockpit mask pass", e);
             }
         }
 
-        private static void RestoreCameraTarget(CommandBuffer cmd, ScriptableRenderer renderer)
+        private void ExecuteCockpitMask(CommandBuffer cmd, RenderPassData data)
         {
-            RTHandle color = renderer.cameraColorTargetHandle;
-            RTHandle depth = renderer.cameraDepthTargetHandle;
-            if (depth != null)
-                cmd.SetRenderTarget(color, depth);
+#if NOVISR_DEV
+            if (!ShouldRender() || !IsCockpitMode() || Diag.MaskDebug)
+#else
+            if (!ShouldRender() || !IsCockpitMode())
+#endif
+                return;
+
+            Camera camera = data.Camera;
+            if (camera == null || !data.ColorTarget.IsValid())
+                return;
+
+            if (_cockpitMaskMaterial == null)
+                return;
+
+            RenderTextureDescriptor descriptor = data.Descriptor;
+            if (!_targets.EnsureCockpitMask(descriptor.width, descriptor.height))
+                return;
+
+            if ((camera.cullingMask & (1 << PhysicsLayers.Cockpit)) == 0)
+                return;
+
+            _cockpitYFlipped = IsProjectionMatrixFlipped(camera, data.ColorTarget, data.DepthTarget);
+            _cockpitMaskDrawnFrame = Time.frameCount;
+
+            bool needClear = _cockpitMaskClearedFrame != Time.frameCount;
+            _cockpitMaskClearedFrame = Time.frameCount;
+
+            cmd.SetRenderTarget(_targets.CockpitMask.colorBuffer);
+            if (needClear)
+                cmd.ClearRenderTarget(false, true, Color.clear);
+            _batcher.DrawCockpitOverlayMask(cmd, _cockpitMaskMaterial, _cockpitMaskMaterialCullOff);
+            RestoreCameraTarget(cmd, data.ColorTarget, data.DepthTarget);
+        }
+
+        /// <summary>
+        /// Render Graph replacement for UniversalCameraData.IsCameraProjectionMatrixFlipped:
+        /// that helper reads the legacy renderer.cameraColorTargetHandle, which is null
+        /// while Render Graph is enabled. Derive the flip from the actual active colour
+        /// target of this pass instead, and only call this while executing the pass.
+        /// </summary>
+        private static bool IsProjectionMatrixFlipped(
+            Camera camera,
+            TextureHandle colorTarget,
+            TextureHandle depthTarget)
+        {
+            if (!SystemInfo.graphicsUVStartsAtTop)
+                return false;
+            if (camera == null)
+                return true;
+            if (camera.cameraType == CameraType.SceneView || camera.cameraType == CameraType.Preview)
+                return true;
+
+            RTHandle handle = null;
+            if (colorTarget.IsValid())
+                handle = colorTarget;
+            else if (depthTarget.IsValid())
+                handle = depthTarget;
+            if (handle == null)
+                return true;
+
+            RenderTargetIdentifier identifier = new RenderTargetIdentifier(handle.nameID, 0);
+            bool isBackBuffer = identifier == BuiltinRenderTextureType.CameraTarget ||
+                                identifier == BuiltinRenderTextureType.Depth;
+            return !isBackBuffer || camera.targetTexture != null;
+        }
+
+        private static void RestoreCameraTarget(CommandBuffer cmd, TextureHandle colorTarget, TextureHandle depthTarget)
+        {
+            if (!colorTarget.IsValid())
+                return;
+
+            RenderTargetIdentifier color = colorTarget;
+            if (depthTarget.IsValid())
+                cmd.SetRenderTarget(color, (RenderTargetIdentifier)depthTarget);
             else
                 cmd.SetRenderTarget(color);
         }
 
-        private void SafeRestoreCameraTarget(ScriptableRenderContext context, ScriptableRenderer renderer)
+        private static void SafeRestoreCameraTarget(CommandBuffer cmd, TextureHandle colorTarget, TextureHandle depthTarget)
         {
-            if (renderer == null || renderer.cameraColorTargetHandle == null)
+            if (cmd == null || !colorTarget.IsValid())
                 return;
 
-            CommandBuffer cmd = CommandBufferPool.Get("NOVISR Restore");
             try
             {
-                if (_targets.Width > 0 && _targets.Height > 0)
-                    cmd.DisableScissorRect();
-                RestoreCameraTarget(cmd, renderer);
-                context.ExecuteCommandBuffer(cmd);
+                cmd.DisableScissorRect();
+                RestoreCameraTarget(cmd, colorTarget, depthTarget);
             }
             catch
             {
-                // Nothing else we can do; the next URP pass will configure its own target.
-            }
-            finally
-            {
-                CommandBufferPool.Release(cmd);
+                // Nothing else we can do; Render Graph configures the target for each following pass.
             }
         }
 
@@ -1049,21 +1190,17 @@ namespace NOVISR.Rendering
         // Composite pass
         // ------------------------------------------------------------------
 
-        internal void ExecuteComposite(ScriptableRenderContext context, ref RenderingData renderingData)
+        private void RenderCompositeGraph(RasterGraphContext graphContext, RenderPassData data)
         {
             try
             {
                 if (!ShouldRender())
                     return;
 
-                ScriptableRenderer renderer = renderingData.cameraData.renderer;
-                if (renderer == null || renderer.cameraColorTargetHandle == null)
-                    return;
-
                 if (_targets.Depth == null || _targets.Mask == null || _compositeMaterial == null)
                     return;
 
-                Camera camera = renderingData.cameraData.camera;
+                Camera camera = data.Camera;
                 if (camera == null)
                     return;
 
@@ -1074,7 +1211,7 @@ namespace NOVISR.Rendering
 #if NOVISR_DEV
                 long compositeStart = Stopwatch.GetTimestamp();
 #endif
-                RenderTextureDescriptor descriptor = renderingData.cameraData.cameraTargetDescriptor;
+                RenderTextureDescriptor descriptor = data.Descriptor;
                 float aspect = descriptor.height > 0
                     ? (float)descriptor.width / descriptor.height
                     : Mathf.Max(0.1f, camera.aspect);
@@ -1116,26 +1253,25 @@ namespace NOVISR.Rendering
                     }
                 }
 
-                CommandBuffer cmd = CommandBufferPool.Get("NOVISR Composite");
+                RasterCommandBuffer cmd = graphContext.cmd;
+                bool compositeYFlipped = IsProjectionMatrixFlipped(camera, data.ColorTarget, data.DepthTarget);
+                bool flipV = _graphicsUVStartsAtTop && (_maskYFlipped == compositeYFlipped);
+                Mesh quad = flipV ? _fullscreenQuadFlipped : _fullscreenQuad;
+
+                bool scissorEnabled = false;
                 try
                 {
-                    RTHandle color = renderer.cameraColorTargetHandle;
-                    cmd.SetRenderTarget(color);
-
-                    bool compositeYFlipped = renderingData.cameraData.IsCameraProjectionMatrixFlipped();
-                    bool flipV = _graphicsUVStartsAtTop && (_maskYFlipped == compositeYFlipped);
-                    Mesh quad = flipV ? _fullscreenQuadFlipped : _fullscreenQuad;
-
                     if (useConeScissor)
+                    {
                         cmd.EnableScissorRect(compositeScissor);
+                        scissorEnabled = true;
+                    }
                     cmd.DrawMesh(quad, Matrix4x4.identity, _compositeMaterial, 0, 0);
-                    if (useConeScissor)
-                        cmd.DisableScissorRect();
-                    context.ExecuteCommandBuffer(cmd);
                 }
                 finally
                 {
-                    CommandBufferPool.Release(cmd);
+                    if (scissorEnabled)
+                        cmd.DisableScissorRect();
                 }
 #if NOVISR_DEV
                 VisrPerfMonitor.RecordComposite((Stopwatch.GetTimestamp() - compositeStart) * 1000.0 / Stopwatch.Frequency);
@@ -1434,9 +1570,9 @@ namespace NOVISR.Rendering
                 renderPassEvent = RenderPassEvent.AfterRenderingTransparents;
             }
 
-            public override void Execute(ScriptableRenderContext context, ref RenderingData renderingData)
+            public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
             {
-                _owner.ExecuteMask(context, ref renderingData);
+                _owner.RecordMaskPass(renderGraph, frameData);
             }
         }
 
@@ -1450,9 +1586,9 @@ namespace NOVISR.Rendering
                 renderPassEvent = RenderPassEvent.AfterRenderingOpaques;
             }
 
-            public override void Execute(ScriptableRenderContext context, ref RenderingData renderingData)
+            public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
             {
-                _owner.ExecuteCockpitMask(context, ref renderingData);
+                _owner.RecordCockpitMaskPass(renderGraph, frameData);
             }
         }
 
@@ -1466,9 +1602,9 @@ namespace NOVISR.Rendering
                 renderPassEvent = RenderPassEvent.AfterRenderingPostProcessing;
             }
 
-            public override void Execute(ScriptableRenderContext context, ref RenderingData renderingData)
+            public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
             {
-                _owner.ExecuteComposite(context, ref renderingData);
+                _owner.RecordCompositePass(renderGraph, frameData);
             }
         }
     }

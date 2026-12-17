@@ -68,7 +68,7 @@
 
 | 组件 | 要求 |
 | --- | --- |
-| 游戏版本 | *Nuclear Option*（Unity `2022.3.62f2c1`，URP） |
+| 游戏版本 | *Nuclear Option* 0.35+（Unity 6 / `6000.3.28f1`，URP 17 Render Graph） |
 | Mod 框架 | BepInEx `5.4.23+`（**5.x，不支持 6.x**） |
 | 运行平台 | Windows x64 / Direct3D 11 |
 | 配置界面（推荐） | `BepInEx.ConfigurationManager`（游戏内按 `F1` 打开） |
@@ -103,7 +103,7 @@
 
 ---
 
-## 默认配置一览（`1.0.6(56)`）
+## 默认配置一览（`1.0.7(59)`）
 
 | 分组 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -134,7 +134,7 @@
 
 ## 从源码构建
 
-前置条件：.NET SDK、BepInEx 5、Unity **`2022.3.62f2c1`**（以及已安装的 *Nuclear Option* 用于引用程序集）。
+前置条件：.NET SDK、BepInEx 5、位于 `E:\Unity\Editor\Unity.exe` 的 Unity 6 编辑器（以及已安装的 *Nuclear Option* 用于引用程序集）。
 
 ```powershell
 # 1. 构建 Shader & ComputeShader AssetBundle（输出 unity/Build/novisr.shaders）
@@ -162,7 +162,7 @@ dist/
 ```text
 .
 ├── src/NOVISR/               插件源码（Core / Rendering / Targets / UI / Resources）
-├── unity/                    Unity 2022.3.62f2c1 Shader 与 ComputeShader 工程
+├── unity/                    Unity 6（6000.0.28f1）Shader 与 ComputeShader 工程
 ├── tools/                    构建脚本（build-shaders.ps1 / build.ps1）
 ├── dist/                     编译与打包产物
 ├── docs/                     设计文档、架构说明、logo 与效果截图

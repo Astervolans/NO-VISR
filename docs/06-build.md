@@ -4,10 +4,10 @@
 
 | 组件 | 版本 / 路径 | 说明 |
 | --- | --- | --- |
-| Nuclear Option | build `3f729f837227`（2026-12 当前） | 只用于编译引用，不随仓库分发 |
-| BepInEx | 5.4.23.5 | 编译引用 `BepInEx/core/BepInEx.dll` |
+| Nuclear Option | 0.35（Unity 运行时 `6000.3.28f1`） | 只用于编译引用，不随仓库分发 |
+| BepInEx | 5.4.23.4+（5.x） | 编译引用 `BepInEx/core/BepInEx.dll` |
 | .NET SDK | 8+ / 10 | 构建 `netstandard2.1` 插件 |
-| Unity Editor | **2022.3.62f2c1**（中国版） | 必须与游戏一致，否则 bundle 可能无法加载 |
+| Unity Editor | **6000.0.28f1**（`E:\Unity\Editor\Unity.exe`） | 构建 Unity 6 shader bundle；生成的 bundle 已在实际游戏运行时 `6000.3.28f1` 中加载成功 |
 | Unity 许可证 | 已激活 | batchmode 构建 shader 需要 |
 
 默认路径：
@@ -24,7 +24,7 @@ Unity：E:\Unity\Editor\Unity.exe
 ```powershell
 .\tools\build-shaders.ps1
 # 或指定 Unity
-.\tools\build-shaders.ps1 -UnityExe "C:\Program Files\Unity\Hub\Editor\2022.3.62f2c1\Editor\Unity.exe"
+.\tools\build-shaders.ps1 -UnityExe "E:\Unity\Editor\Unity.exe"
 ```
 
 产物：
@@ -132,7 +132,7 @@ BepInEx/plugins/NOVISR/
 
 ### 游戏日志报 bundle 不包含 shader
 
-- 检查 bundle 是否由 **2022.3.62f2c1** 构建；
+- 检查 bundle 是否由 Unity 6（本机 `6000.0.28f1`）构建；
 - 检查 shader 名是否仍是 `Hidden/NOVISR/Depth`、`Hidden/NOVISR/Mask`、`Hidden/NOVISR/Composite`；
 - 可用 AssetStudio 打开 `novisr.shaders` 确认资源列表。
 
